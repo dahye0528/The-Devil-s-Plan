@@ -283,27 +283,40 @@ export const QUIZ = [
   { q: '주가변동조건의 □ 한 칸이 뜻하는 것은?', o: ['단어 한 개', '문장 한 개', '글자 한 개', '숫자 한 개'], a: 2 },
   { q: '피스 1개로 할 수 없는 것은?', o: ['정보 구매', '현금 10,000원으로 교환', '다른 모둠 주식 빼앗기'], a: 2 }
 ];
+// 카드 뒤집기·퀴즈 답은 화면이 새로 그려져도 유지
+const flipped = new Set();
+const answers = {};   // 문제 번호 -> 고른 보기
+function scoreText() {
+  const done = Object.keys(answers).length; const right = Object.entries(answers).filter(([q, o]) => QUIZ[q].a === o).length;
+  return done ? `${done} / ${QUIZ.length} 문제 풀이 · ${right}개 정답` : `0 / ${QUIZ.length} 문제 풀이`;
+}
 export function termsHTML() {
   return `<div class="terms">${TERMS.map((x, i) => `
-    <button class="term" data-flip="${i}"><div class="term-front"><span class="term-no">${String(i + 1).padStart(2, '0')}</span><b>${esc(x.t)}</b><small>눌러서 뜻 보기</small></div>
+    <button class="term ${flipped.has(i) ? 'flipped' : ''}" data-flip="${i}"><div class="term-front"><span class="term-no">${String(i + 1).padStart(2, '0')}</span><b>${esc(x.t)}</b><small>눌러서 뜻 보기</small></div>
     <div class="term-back"><b>${esc(x.t)}</b><p>${esc(x.d).replace(/\n/g, '<br>')}</p><em>예) ${esc(x.ex)}</em></div></button>`).join('')}</div>`;
 }
 export function quizHTML() {
-  return `<div class="quiz">${QUIZ.map((x, i) => `<div class="qz" data-q="${i}"><p><b>Q${i + 1}.</b> ${esc(x.q)}</p>
-    <div class="qz-o">${x.o.map((o, j) => `<button data-qa="${i}:${j}">${esc(o)}</button>`).join('')}</div></div>`).join('')}
-    <div class="qz-score" id="qzScore"></div></div>`;
+  return `<div class="quiz">${QUIZ.map((x, i) => {
+    const pick = answers[i];
+    return `<div class="qz"><p><b>Q${i + 1}.</b> ${esc(x.q)}</p>
+    <div class="qz-o">${x.o.map((o, j) => {
+      const cls = pick === undefined ? '' : (j === x.a ? 'right' : (j === pick ? 'wrong' : ''));
+      return `<button type="button" class="${cls}" data-qa="${i}:${j}">${esc(o)}</button>`;
+    }).join('')}</div>${pick !== undefined ? `<div class="qz-fb ${pick === x.a ? 'ok' : 'no'}">${pick === x.a ? '정답!' : '아쉬워요! 초록색이 정답이에요.'} <button type="button" class="qz-retry" data-qr="${i}">다시 풀기</button></div>` : ''}</div>`;
+  }).join('')}
+    <div class="qz-score">${scoreText()}</div></div>`;
 }
 export function bindStudy(root) {
   root.addEventListener('click', e => {
-    const f = e.target.closest('[data-flip]'); if (f) { f.classList.toggle('flipped'); return; }
-    const b = e.target.closest('[data-qa]'); if (!b) return;
-    const [qi, oi] = b.dataset.qa.split(':').map(Number); const box = b.closest('.qz');
-    if (box.dataset.done) return; box.dataset.done = '1';
-    box.querySelectorAll('button').forEach((x, j) => { if (j === QUIZ[qi].a) x.classList.add('right'); });
-    if (oi !== QUIZ[qi].a) b.classList.add('wrong');
-    const all = root.querySelectorAll('.qz'); const done = [...all].filter(q => q.dataset.done).length;
-    const right = [...all].filter(q => q.dataset.done && !q.querySelector('.wrong')).length;
-    const sc = root.querySelector('#qzScore'); if (sc) sc.textContent = `${done} / ${all.length} 문제 풀이 · ${right}개 정답`;
+    const f = e.target.closest('[data-flip]');
+    if (f) { const i = Number(f.dataset.flip); f.classList.toggle('flipped'); f.classList.contains('flipped') ? flipped.add(i) : flipped.delete(i); return; }
+    const r = e.target.closest('[data-qr]');
+    const b = e.target.closest('[data-qa]');
+    if (!r && !b) return;
+    if (r) delete answers[Number(r.dataset.qr)];
+    else { const [qi, oi] = b.dataset.qa.split(':').map(Number); if (answers[qi] !== undefined) return; answers[qi] = oi; }
+    const quiz = b ? b.closest('.quiz') : r.closest('.quiz');
+    if (quiz) quiz.outerHTML = quizHTML();
   });
 }
 export const RULES_HTML = `
