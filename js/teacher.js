@@ -1,7 +1,7 @@
 // 교사 화면: 게임 만들기, 진행, 앞 화면(프로젝션), 설정, 피스 관리, 기록
 import {
   initBackend, TEAMS, teamName, PHASE, num, fmt, esc, clone, exList, validCode, priceIdx, priceAt, priceSeries,
-  roundStats, teamAsset, ranking, startPrice, nextPrice, previewPrices, initialGame, parseCondition, condLevels,
+  roundStats, teamAsset, timerHTML, timerFields, startTicker, watchServerTime, remainingMs, ranking, startPrice, nextPrice, previewPrices, initialGame, parseCondition, condLevels,
   conditionHTML, iconSVG, ICON_NAMES, titleBlock, logoSVG, chartSVG, changeTag, termsHTML, quizHTML, bindStudy,
   RULES_HTML, toast, modal, askConfirm, keepFocus, modeBanner, DEFAULT_SETTINGS
 } from './common.js';
@@ -98,7 +98,7 @@ function render() {
   ${isHost() ? '' : '<div class="mode-banner warn unlock">보기 전용이에요. 교사 비밀번호를 넣으면 진행할 수 있어요. <input id="unlockPin" type="password" maxlength="12" placeholder="교사 비밀번호"> <button class="btn primary sm" data-act="unlock">확인</button></div>'}
   <header class="topbar host">
     <div class="tb-left">${logoSVG('logo sm')}<div class="tb-title"><span class="badge sm">데블스반송의</span><b>미스터리 거래소</b></div></div>
-    <div class="round-box"><div class="round-tag">ROUND ${st.round || 0}<small> / ${total}</small></div><div class="phase ph-${st.phase}">${PHASE[st.phase] || ''}</div></div>
+    <div class="round-box"><div class="round-tag">ROUND ${st.round || 0}<small> / ${total}</small></div><div class="phase ph-${st.phase}">${PHASE[st.phase] || ''}</div>${timerHTML(st)}</div>
     <div class="tb-right"><span class="codechip">수업코드 <b>${esc(code)}</b></span>${controls(st, total)}</div>
   </header>
   <nav class="tabs">${[['screen', '앞 화면'], ['teams', '모둠 · 피스'], ['settings', '설정'], ['log', '거래 기록'], ['study', '용어 학습']]
@@ -111,7 +111,7 @@ function controls(st, total) {
   const b = (act, label, cls = 'primary') => `<button class="btn ${cls}" data-act="${act}">${label}</button>`;
   switch (st.phase) {
     case 'lobby': return b('start', '게임 시작 ▶ 1라운드 거래');
-    case 'trading': return b('close', '거래 마감', 'warn');
+    case 'trading': return b('plus1', '+1분', 'ghost') + b('close', '거래 마감', 'warn');
     case 'closed': return b('reopen', '거래 다시 열기', 'ghost') + b('announce', `${st.round}라운드 주가 발표`);
     case 'result': return st.round >= total ? b('end', '최종 결과 발표') : b('next', `${st.round + 1}라운드 거래 시작 ▶`);
     default: return '';
@@ -157,7 +157,7 @@ function screenView() {
   }).join('');
   const r = ranking(game);
   return `<section class="proj">
-    <div class="proj-head"><div class="proj-round">ROUND ${st.round}</div><div class="phase big ph-${st.phase}">${PHASE[st.phase]}</div>
+    <div class="proj-head"><div class="proj-round">ROUND ${st.round}</div><div class="phase big ph-${st.phase}">${PHASE[st.phase]}</div>${timerHTML(st, 'big')}
       <label class="answer-toggle"><input type="checkbox" data-act="answer" ${showAnswer ? 'checked' : ''}> 조건 정답 보기 (교사 확인용)</label></div>
     <div class="pgrid">${cols}</div>
     <div class="panel rank-mini proj-rank"><h3>모둠별 자산</h3><div class="rk">${r.map((x, i) => `<div class="rk-i"><span>${i + 1}위</span><b>${teamName(x.t)}</b><em>${fmt(x.asset)}원</em><small>◆${fmt(x.T.pieces)}</small></div>`).join('')}</div></div>
@@ -209,6 +209,8 @@ function settingsView() {
       <label>시작 피스(개)<input type="number" data-cfg="startPieces" value="${num(d.startPieces)}"></label>
       <label>피스 1개 현금 교환(원)<input type="number" step="1000" data-cfg="pieceCash" value="${num(d.pieceCash)}"></label>
       <label>정보 구매 1회 비용(피스)<input type="number" data-cfg="infoCost" value="${num(d.infoCost)}"></label>
+      <label>라운드 거래 시간(분)<input type="number" step="0.5" min="0.5" data-cfg="tradeMinutes" value="${num(d.tradeMinutes, 5)}"></label>
+      <label class="check"><input type="checkbox" data-cfg="autoClose" ${d.autoClose !== false ? 'checked' : ''}> 시간이 끝나면 자동으로 거래 마감</label>
     </div>
     <div class="cond-help"><b>주가변동조건 쓰는 법</b> · 그냥 쓴 글자는 <b>${base}라운드</b>에 공개, <code>[[6:글자]]</code>는 6라운드, <code>[[9:글자]]</code>는 9라운드에 공개됩니다. 공개 전에는 글자 수만큼 □로 보여요.</div>
     ${exs.map((e, i) => `
@@ -222,7 +224,10 @@ function settingsView() {
       <div class="cond-preview">${[0, ...(d.revealRounds || [3, 6, 9])].map(r => `<div><span class="pv-r">${r === 0 ? '1~2R' : r + 'R~'}</span><span class="ct">${conditionHTML(e.condition, base, r)}</span></div>`).join('')}</div>
       ${ruleFields(e, i)}
     </div>`).join('')}
-    ${isHost() ? `<div class="danger-zone"><h4>게임 관리</h4><div class="row-btns">
+    ${isHost() ? `<div class="danger-zone"><h4>교사 비밀번호</h4>
+      <p class="hint">함께 수업하는 선생님께 교사용 주소·수업코드·이 비밀번호를 알려 주면, 다른 컴퓨터에서도 진행할 수 있어요. (비밀번호 없이 만든 게임도 여기서 정할 수 있어요)</p>
+      <div class="row-btns"><input id="newPin" type="password" maxlength="12" placeholder="새 비밀번호 4~12자"><button class="btn primary" data-act="setpin">비밀번호 정하기 / 바꾸기</button></div></div>
+    <div class="danger-zone"><h4>게임 관리</h4><div class="row-btns">
       <button class="btn warn" data-act="reset">게임 초기화 (설정 유지, 처음부터)</button>
       <button class="btn ghost" data-act="kick">접속 학생 목록 비우기</button>
       <button class="btn danger" data-act="delete">게임 삭제</button></div></div>` : ''}
@@ -291,11 +296,13 @@ root.addEventListener('click', async e => {
     else if (act === 'answer') { showAnswer = a.checked; render(); }
     else if (act === 'fs') { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.(); else document.exitFullscreen?.(); }
     else if (act === 'leave') { hostOK = false; if (unsub) unsub(); unsub = null; game = null; code = null; gateView(); }
-    else if (act === 'start') { if (await askConfirm('게임을 시작할까요?<br>1라운드 거래가 바로 열립니다.', '시작')) await setPhase({ 'state/round': 1, 'state/phase': 'trading' }); }
+    else if (act === 'start') { if (await askConfirm('게임을 시작할까요?<br>1라운드 거래가 바로 열립니다.', '시작')) await setPhase({ 'state/round': 1, 'state/phase': 'trading', ...timerFields(game.config) }); }
     else if (act === 'close') await setPhase({ 'state/phase': 'closed' });
-    else if (act === 'reopen') await setPhase({ 'state/phase': 'trading' });
+    else if (act === 'reopen') await setPhase({ 'state/phase': 'trading', ...timerFields(game.config) });
+    else if (act === 'plus1') { const r = remainingMs(st) ?? 0; await setPhase({ 'state/timerStart': api.TS(), 'state/timerMs': r + 60000 }); }
+    else if (act === 'setpin') { const pin = (document.getElementById('newPin')?.value || '').trim(); if (pin.length < 4) return toast('비밀번호는 4자 이상이에요.', 'err'); await api.update(`secrets/${code}`, { pin, [`claims/${api.uid}`]: pin }); hostOK = true; toast('교사 비밀번호를 정했어요.', 'ok'); render(); }
     else if (act === 'announce') await announcePrices();
-    else if (act === 'next') await setPhase({ 'state/round': st.round + 1, 'state/phase': 'trading' });
+    else if (act === 'next') await setPhase({ 'state/round': st.round + 1, 'state/phase': 'trading', ...timerFields(game.config) });
     else if (act === 'end') await setPhase({ 'state/phase': 'ended' });
     else if (act === 'save') await saveSettings();
     else if (act === 'revert') { draft = clone(game.config); draftDirty = false; render(); }
@@ -316,7 +323,7 @@ root.addEventListener('change', async e => {
 root.addEventListener('input', e => {
   const el = e.target; if (el.dataset.move) return; if (!draft) return;
   const exs = draft.exchanges;
-  if (el.dataset.cfg) { draft[el.dataset.cfg] = num(el.value); }
+  if (el.dataset.cfg) { draft[el.dataset.cfg] = el.type === 'checkbox' ? el.checked : num(el.value); }
   else if (el.dataset.ex) { const [i, key] = el.dataset.ex.split(':'); exs[i][key] = el.value; }
   else if (el.dataset.rule) { const [i, key] = el.dataset.rule.split(':'); exs[i].rule = exs[i].rule || {}; exs[i].rule[key] = key === 'type' ? el.value : num(el.value);
     if (key === 'type') fillRuleDefaults(exs[i]); }
@@ -333,4 +340,10 @@ function fillRuleDefaults(e) {
   if (r.type === 'demand') Object.assign(r, { start: s, base: r.base ?? 0, perBuy: r.perBuy ?? 0, perSell: r.perSell ?? 0, perChange: r.perChange ?? 0, perTotal: r.perTotal ?? 0, perTeam: r.perTeam ?? 0, min: r.min ?? 100 });
 }
 bindStudy(root);
+watchServerTime();
+startTicker(() => game?.state, async st => {
+  // 시간이 끝나면 자동 마감 (교사 권한이 있는 화면에서만)
+  if (!game || !isHost() || game.config?.autoClose === false || st.phase !== 'trading') return;
+  try { await api.update(G(), { 'state/phase': 'closed' }); toast('거래 시간 종료! 자동으로 마감했어요.', 'big'); } catch (e) {}
+});
 gateView();

@@ -1,7 +1,7 @@
 // 학생(모둠) 화면
 import {
   initBackend, TEAMS, teamName, PHASE, num, fmt, esc, exList, priceIdx, priceAt, priceSeries,
-  roundStats, teamAsset, ranking, conditionHTML, nextLevel, iconSVG, titleBlock, logoSVG, chartSVG,
+  roundStats, teamAsset, timerHTML, startTicker, watchServerTime, remainingMs, ranking, conditionHTML, nextLevel, iconSVG, titleBlock, logoSVG, chartSVG,
   changeTag, termsHTML, quizHTML, bindStudy, RULES_HTML, toast, modal, askConfirm, keepFocus, modeBanner
 } from './common.js';
 
@@ -87,7 +87,8 @@ function render() {
   if (!sel || !exs.find(e => e.id === sel)) sel = exs[0]?.id;
   const ex = exs.find(e => e.id === sel);
   const asset = teamAsset(T, exs, game.prices, k);
-  const canTrade = st.phase === 'trading';
+  const rem = remainingMs(st);
+  const canTrade = st.phase === 'trading' && rem !== 0;
   const mates = Object.values(game.members || {}).filter(m => m.team === me.team).map(m => esc(m.nick));
   const statsRound = st.phase === 'lobby' ? 0 : st.round;
 
@@ -150,7 +151,7 @@ function render() {
             <button class="btn buy" data-act="buy" ${canTrade ? '' : 'disabled'}>매수 <small>사기</small></button>
             <button class="btn sell" data-act="sell" ${canTrade ? '' : 'disabled'}>매도 <small>팔기</small></button>
           </div>
-          <div class="tb-note">${canTrade ? '거래는 지금 주가로 바로 이루어져요.' : (st.phase === 'lobby' ? '게임 시작 전이에요. 용어를 공부하며 기다려요!' : '지금은 거래 시간이 아니에요.')}</div>
+          <div class="tb-note">${canTrade ? '거래는 지금 주가로 바로 이루어져요.' : rem === 0 ? '거래 시간이 끝났어요. 주가 발표를 기다려요!' : (st.phase === 'lobby' ? '게임 시작 전이에요. 용어를 공부하며 기다려요!' : '지금은 거래 시간이 아니에요.')}</div>
         </div>
       </div>
     </section>
@@ -180,7 +181,7 @@ function render() {
   ${modeBanner(api)}
   <header class="topbar">
     <div class="tb-left">${logoSVG('logo sm')}<div class="tb-title"><span class="badge sm">데블스반송의</span><b>미스터리 거래소</b></div></div>
-    <div class="round-box"><div class="round-tag">ROUND ${st.round || 0}<small> / ${total}</small></div><div class="phase ph-${st.phase}">${PHASE[st.phase] || ''}</div></div>
+    <div class="round-box"><div class="round-tag">ROUND ${st.round || 0}<small> / ${total}</small></div><div class="phase ph-${st.phase}">${PHASE[st.phase] || ''}</div>${timerHTML(st)}</div>
     <div class="tb-right">
       <span class="teamchip">${teamName(me.team)} · ${esc(me.nick)}</span>
       <button class="btn ghost sm" data-act="terms">용어 사전</button>
@@ -324,6 +325,8 @@ root.addEventListener('input', e => {
   const c = document.getElementById('calc'); if (c && ex) c.innerHTML = calcText(priceAt(game.prices, ex.id, priceIdx(game.state)));
 });
 bindStudy(root);
+watchServerTime();
+startTicker(() => game?.state, () => { if (game) keepFocus(render); });
 
 // ------------------------------------------------------------ 시작
 (async () => {

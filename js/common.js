@@ -33,6 +33,7 @@ export async function initBackend() {
       update: (p, v) => D.update(r(p), v),
       push: (p, v) => D.push(r(p), v),
       remove: p => D.remove(r(p)),
+      TS: () => D.serverTimestamp(),
       tx: async (p, fn) => {
         const res = await D.runTransaction(r(p), fn, { applyLocally: false });
         return { committed: res.committed, value: res.snapshot.val() };
@@ -80,6 +81,7 @@ function createLocalBackend() {
     update: async (p, obj) => { for (const [k, v] of Object.entries(obj)) setAt(p + '/' + k, v); save(); },
     push: async (p, v) => { const k = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); setAt(p + '/' + k, v); save(); return { key: k }; },
     remove: async p => { setAt(p, null); save(); },
+    TS: () => Date.now(),
     tx: async (p, fn) => {
       tree = load();
       const cur = getAt(p); const nv = fn(cur);
@@ -87,6 +89,38 @@ function createLocalBackend() {
       setAt(p, nv); save(); return { committed: true, value: getAt(p) };
     }
   };
+}
+
+// ---------------------------------------------------------------- 거래 타이머
+let timeOffset = 0;
+export function watchServerTime() { if (api && api.mode === 'firebase') api.on('.info/serverTimeOffset', v => { timeOffset = Number(v) || 0; }); }
+const serverNow = () => Date.now() + timeOffset;
+export function timerFields(cfg, extraMs = 0) {
+  return { 'state/timerStart': api.TS(), 'state/timerMs': Math.round(num(cfg?.tradeMinutes, 5) * 60000) + extraMs };
+}
+export function remainingMs(st) {
+  if (!st || st.phase !== 'trading' || !st.timerStart || !st.timerMs) return null;
+  return Math.max(0, num(st.timerStart) + num(st.timerMs) - serverNow());
+}
+const fmtRemain = r => { const s = Math.ceil(r / 1000); return s > 0 ? `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : '시간 종료'; };
+const timerCls = r => { const s = Math.ceil(r / 1000); return s <= 10 ? 'danger' : (s <= 60 ? 'warn' : ''); };
+export function timerHTML(st, size = '') {
+  const r = remainingMs(st);
+  return `<div class="timer ${size} ${r == null ? 'hidden' : timerCls(r)}"><span class="t-label">남은 거래 시간</span><b class="t-val">${r == null ? '' : fmtRemain(r)}</b></div>`;
+}
+// 0.25초마다 화면의 타이머 숫자만 바꾸기. 시간이 0이 되면 onZero(라운드) 한 번 호출
+export function startTicker(getState, onZero) {
+  let firedFor = null;
+  setInterval(() => {
+    const st = getState(); const r = remainingMs(st);
+    document.querySelectorAll('.timer').forEach(el => {
+      if (r == null) { el.classList.add('hidden'); return; }
+      el.className = `timer ${el.classList.contains('big') ? 'big' : ''} ${timerCls(r)}`;
+      el.querySelector('.t-val').textContent = fmtRemain(r);
+    });
+    const key = st ? `${st.round}:${st.timerStart}:${st.timerMs}` : null;
+    if (r === 0 && onZero && firedFor !== key) { firedFor = key; onZero(st); }
+  }, 250);
 }
 
 // ---------------------------------------------------------------- 도우미
