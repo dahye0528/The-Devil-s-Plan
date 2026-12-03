@@ -2,7 +2,8 @@
 import {
   initBackend, TEAMS, teamName, PHASE, num, fmt, esc, exList, priceIdx, priceAt, priceSeries,
   roundStats, teamAsset, timerHTML, startTicker, watchServerTime, remainingMs, ranking, conditionHTML, nextLevel, iconSVG, titleBlock, logoSVG, chartSVG,
-  changeTag, termsHTML, quizHTML, bindStudy, RULES_HTML, toast, modal, askConfirm, keepFocus, modeBanner
+  changeTag, termsHTML, quizHTML, bindStudy, RULES_HTML, toast, modal, askConfirm, keepFocus, modeBanner,
+  newsHTML, hintsHTML, hintFor, newsFor, TOTAL_ROUNDS
 } from './common.js';
 
 const root = document.getElementById('root');
@@ -74,7 +75,8 @@ function enter() {
 }
 function announce() {
   const st = game.state || {};
-  const msg = { trading: `ROUND ${st.round} 거래 시작!`, closed: '거래 마감! 주가 발표를 기다리세요', result: `ROUND ${st.round} 주가 발표`, ended: '게임 종료! 최종 순위를 확인하세요' }[st.phase];
+  const n = newsFor(st.round);
+  const msg = { trading: `ROUND ${st.round}${n ? ` · ${n.year}년` : ''} 뉴스 도착! 거래 시작`, closed: '거래 마감! 다음 라운드 시작 때 가격이 바뀌어요', ended: '최종 결산! 순위를 확인하세요' }[st.phase];
   if (msg) toast(msg, 'big');
 }
 
@@ -82,7 +84,7 @@ function announce() {
 function render() {
   if (!game || !me) return;
   const cfg = game.config || {}; const exs = exList(cfg); const st = game.state || { phase: 'lobby', round: 0 };
-  const total = num(cfg.totalRounds, 10); const base = (cfg.revealRounds || [3])[0];
+  const total = num(cfg.totalRounds, TOTAL_ROUNDS); const base = (cfg.revealRounds || [3])[0];
   const k = priceIdx(st); const T = game.teams?.[me.team] || { cash: 0, pieces: 0, hold: {} };
   if (!sel || !exs.find(e => e.id === sel)) sel = exs[0]?.id;
   const ex = exs.find(e => e.id === sel);
@@ -97,9 +99,10 @@ function render() {
     const c = changeTag(p, pv); const h = num(T.hold?.[e.id]);
     return `<button class="ex-card ${e.id === sel ? 'on' : ''}" data-sel="${e.id}">
       <div class="ex-icon" style="--c:${e.color}">${iconSVG(e.icon, e.color)}</div>
-      <div class="ex-name">${esc(e.name)}</div>
+      <div class="ex-name">${e.tag ? `<span class="ex-tag">${esc(e.tag)}</span>` : ''}${esc(e.name)}</div>
       <div class="ex-price">${fmt(p)}<small>원</small></div>
-      <div class="ex-chg ${c.cls}">${k > 0 ? `${c.arrow} ${fmt(Math.abs(c.d))}` : '시작가'}</div>
+      <div class="ex-chg ${c.cls}">${k > 0 ? `${c.arrow} ${c.cls === 'up' ? '상승' : c.cls === 'down' ? '하락' : '변동 없음'}` : '시작가'}</div>
+      ${e.condition ? '' : (hintFor(st, e.tag) ? '<div class="ex-hint">💡 힌트</div>' : '')}
       ${h ? `<div class="ex-own">보유 ${fmt(h)}주</div>` : ''}
     </button>`;
   }).join('');
@@ -115,14 +118,20 @@ function render() {
     const maxBuy = price > 0 ? Math.floor(num(T.cash) / price) : 0;
     detail = `
     <section class="detail">
+      ${ex.condition ? `
       <div class="cond">
-        <div class="cond-name">${esc(ex.name)}</div>
+        <div class="cond-name">${ex.tag ? esc(ex.tag) + '. ' : ''}${esc(ex.name)}</div>
         <div class="cond-text"><span class="dia">✦</span><span class="ct">${conditionHTML(ex.condition, base, roundForReveal, bought, st.phase === 'ended')}</span><span class="dia">✦</span></div>
       </div>
       <div class="stage-row">
         <span>조건 공개</span>${levels.map(l => `<span class="stg ${roundForReveal >= l ? 'open' : (bought >= l ? 'mine' : '')}">${l}R</span>`).join('')}
         ${bought > roundForReveal ? `<span class="mine-note">◆ 우리 모둠은 ${bought}R 내용까지 미리 봤어요</span>` : ''}
+      </div>` : `
+      <div class="cond">
+        <div class="cond-name">${ex.tag ? esc(ex.tag) + '. ' : ''}${esc(ex.name)}</div>
+        <div class="cond-text"><span class="dia">💡</span><span class="ct">${hintFor(st, ex.tag) ? '“' + esc(hintFor(st, ex.tag).text) + '”' : '<span class="cond-empty">역사 종목 · 뉴스 헤드라인의 사건에 따라 움직여요. (힌트 카드는 3·5·7·9라운드에 공개)</span>'}</span></div>
       </div>
+      <div class="stage-row"><span>역사 종목은 라운드 사건의 영향이 <b>다음 라운드 시작 때</b> 가격에 반영돼요.</span></div>`}
       <div class="detail-grid">
         <div class="minicard">
           <div class="mc-head">${iconSVG(ex.icon, ex.color, 'ico sm')} ${esc(ex.name)}</div>
@@ -151,7 +160,7 @@ function render() {
             <button class="btn buy" data-act="buy" ${canTrade ? '' : 'disabled'}>매수 <small>사기</small></button>
             <button class="btn sell" data-act="sell" ${canTrade ? '' : 'disabled'}>매도 <small>팔기</small></button>
           </div>
-          <div class="tb-note">${canTrade ? '거래는 지금 주가로 바로 이루어져요.' : rem === 0 ? '거래 시간이 끝났어요. 주가 발표를 기다려요!' : (st.phase === 'lobby' ? '게임 시작 전이에요. 용어를 공부하며 기다려요!' : '지금은 거래 시간이 아니에요.')}</div>
+          <div class="tb-note">${canTrade ? '거래는 지금 주가로 바로 이루어져요.' : rem === 0 ? '거래 시간이 끝났어요. 다음 라운드 시작 때 가격이 바뀌어요!' : (st.phase === 'lobby' ? '게임 시작 전이에요. 용어를 공부하며 기다려요!' : '지금은 거래 시간이 아니에요.')}</div>
         </div>
       </div>
     </section>
@@ -159,12 +168,12 @@ function render() {
       <div class="panel pieces">
         <h3>피스 <span class="piece-count">◆ ${fmt(T.pieces)}</span></h3>
         <p>선생님께 받은 피스로 정보를 사거나 현금으로 바꿀 수 있어요. <small>(거래 시간에만)</small></p>
-        <button class="btn info" data-act="info" ${canTrade && nl ? '' : 'disabled'}>정보 구매 <small>${esc(ex.name)} 조건 ${nl ? nl + 'R 내용까지' : '더 볼 내용 없음'} · 피스 ${num(cfg.infoCost, 1)}</small></button>
+        <button class="btn info" data-act="info" ${canTrade && nl ? '' : 'disabled'}>정보 구매 <small>${ex.condition ? `${esc(ex.name)} 조건 ${nl ? nl + 'R 내용까지' : '더 볼 내용 없음'} · 피스 ${num(cfg.infoCost, 1)}` : '주가변동조건이 있는 종목(갤러리마켓)을 고르면 사용할 수 있어요'}</small></button>
         <button class="btn cash" data-act="cash" ${canTrade ? '' : 'disabled'}>현금 교환 <small>피스 1 → ${fmt(num(cfg.pieceCash, 10000))}원</small></button>
       </div>
       <div class="panel">
         <h3>우리 모둠 주식</h3>
-        <table class="tbl"><tr><th>거래소</th><th>보유</th><th>주가</th><th>평가금액</th></tr>
+        <table class="tbl"><tr><th>종목</th><th>보유</th><th>주가</th><th>평가금액</th></tr>
         ${exs.map(e => { const h = num(T.hold?.[e.id]); const p = priceAt(game.prices, e.id, k); return `<tr class="${h ? '' : 'dim'}"><td>${esc(e.name)}</td><td>${fmt(h)}주</td><td>${fmt(p)}</td><td>${fmt(h * p)}</td></tr>`; }).join('')}
         <tr class="sum"><td>현금</td><td colspan="3">${fmt(T.cash)}원</td></tr>
         <tr class="sum"><td>자산</td><td colspan="3" class="goldtxt">${fmt(asset)}원</td></tr></table>
@@ -189,10 +198,11 @@ function render() {
       <button class="btn ghost sm" data-act="out">나가기</button>
     </div>
   </header>
-  ${st.phase === 'lobby' ? lobbyHTML() : ''}
+  ${newsHTML(st)}
+  ${st.phase === 'lobby' ? lobbyHTML() : hintsHTML(st, exs)}
   ${st.phase === 'result' ? resultHTML(exs, k) : ''}
   ${st.phase === 'ended' ? endedHTML() : ''}
-  <section class="cards">${cards}</section>
+  <section class="cards" style="--n:${exs.length}">${cards}</section>
   ${detail}
   ${st.phase !== 'lobby' && st.phase !== 'ended' ? rankHTML() : ''}`;
 }
@@ -232,7 +242,7 @@ function rankHTML() {
 }
 function endedHTML() {
   const r = ranking(game); const myRank = r.findIndex(x => x.t === me.team) + 1;
-  return `<section class="ended"><h2>최종 결과</h2><p>${teamName(me.team)}는 <b>${myRank}위</b>!</p>
+  return `<section class="ended"><h2>최종 결산</h2><p>${teamName(me.team)}는 <b>${myRank}위</b>!</p>
     <div class="podium">${r.map((x, i) => `<div class="pd ${i < 3 ? 'top' + (i + 1) : ''} ${x.t === me.team ? 'me' : ''}"><span>${i + 1}위</span><b>${teamName(x.t)}</b><em>${fmt(x.asset)}원</em></div>`).join('')}</div></section>`;
 }
 

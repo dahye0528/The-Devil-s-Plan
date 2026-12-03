@@ -1,10 +1,10 @@
 // 공통 기능: 저장소 연결(Firebase/체험 모드), 주가 계산, 조건 가리기, 그림(로고·아이콘·그래프), 용어
-import { FIREBASE_CONFIG, DEFAULT_SETTINGS, LOGO_POINTS } from './config.js';
-export { DEFAULT_SETTINGS, LOGO_POINTS };
+import { FIREBASE_CONFIG, DEFAULT_SETTINGS, LOGO_POINTS, TIMELINE, HINTS, TOTAL_ROUNDS, STOCKS } from './config.js';
+export { DEFAULT_SETTINGS, LOGO_POINTS, TIMELINE, HINTS, TOTAL_ROUNDS, STOCKS };
 
 export const TEAMS = ['t1', 't2', 't3', 't4', 't5', 't6'];
 export const teamName = t => `${String(t).replace('t', '')}조`;
-export const PHASE = { lobby: '용어 공부 · 대기', trading: '거래 중', closed: '거래 마감', result: '주가 발표', ended: '게임 종료' };
+export const PHASE = { lobby: '용어 공부 · 대기', trading: '거래 중', closed: '거래 마감', result: '주가 발표', ended: '최종 결산 완료' };
 
 // ---------------------------------------------------------------- 저장소
 let api = null;
@@ -152,21 +152,31 @@ export function startPrice(ex) {
   if (r.type === 'sequence') return num((r.values || [])[0], 10000);
   return num(r.start, 10000);
 }
+// k번째 가격 변동 (k라운드의 사건이 k+1라운드 시작 때 반영, 12라운드는 최종 결산 때)
 export function nextPrice(ex, k, prev, st) {
   const r = ex.rule || {};
-  let p;
-  if (r.type === 'sequence') { const v = (r.values || [])[k]; p = (v == null || v === '') ? prev : num(v, prev); }
+  let p = prev;
+  if (r.type === 'timeline') {
+    // 역사 종목: 연표의 등락률로 움직임. 새 가격 = 이전 가격 × (1 + 등락률/100), 100원 단위 반올림
+    const pct = num(TIMELINE.find(t => t.round === k)?.change?.[r.key], 0);
+    p = Math.round(prev * (1 + pct / 100) / 100) * 100;
+  } else if (r.type === 'sequence') {
+    // 로고 종목(F): 로고 선분 기울기대로 정해진 값을 차례로
+    const v = (r.values || [])[k]; p = (v == null || v === '') ? prev : num(v, prev);
+  }
+  /* ---- 예전 숨은 주가 규칙 (연표 방식으로 대체, 사용 안 함) ----
   else if (r.type === 'linear') {
     const u = num(r.until, 5);
     p = k <= u ? num(r.start) + num(r.slope1) * k : num(r.start) + num(r.slope1) * u + num(r.slope2) * (k - u);
-  } else {
+  } else if (r.type === 'demand') {
     p = prev + num(r.base) + num(r.perBuy) * st.buy + num(r.perSell) * st.sell + num(r.perChange) * (st.buy - st.sell)
       + num(r.perTotal) * st.totalHold + num(r.perTeam) * st.holdTeams;
   }
+  ---------------------------------------------------------------- */
   return Math.max(num(r.min, 100), Math.round(p));
 }
 // 규칙만으로 미리 계산 가능한 주가 (거래와 무관한 규칙일 때)
-export function previewPrices(ex, total = 10) {
+export function previewPrices(ex, total = TOTAL_ROUNDS) {
   if ((ex.rule || {}).type === 'demand') return null;
   const out = [startPrice(ex)];
   for (let k = 1; k <= total; k++) out.push(nextPrice(ex, k, out[k - 1], { buy: 0, sell: 0, totalHold: 0, holdTeams: 0 }));
@@ -237,9 +247,13 @@ const ICONS = {
   book: '<path d="M4 19.5V5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0 0 4h13"/><path d="M8 7h7"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.5 5.4 3.5 8.5s-1.1 6.1-3.5 8.5c-2.4-2.4-3.5-5.4-3.5-8.5s1.1-6.1 3.5-8.5z"/>',
   ship: '<path d="M3 15h18l-2.5 4.5h-13z"/><path d="M12 3v12M12 4l6 8h-6M12 6l-5 6h5"/>',
-  shield: '<path d="M12 3 4.5 6v5.5c0 4.5 3.2 8 7.5 9.5 4.3-1.5 7.5-5 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>'
+  shield: '<path d="M12 3 4.5 6v5.5c0 4.5 3.2 8 7.5 9.5 4.3-1.5 7.5-5 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>',
+  beam: '<path d="M4.5 4.5h15v3h-5.5v9h5.5v3h-15v-3H10v-9H4.5z"/>',
+  factory: '<path d="M3 20.5V10.5l5 3v-3l5 3v-3l5 3V4h3v16.5z"/><path d="M6.5 17h2M11 17h2M15.5 17h2"/>',
+  spool: '<path d="M6.5 4h11M6.5 20h11"/><rect x="8" y="6" width="8" height="12" rx="1"/><path d="m8 9 8 2M8 12.5l8 2M8 16l8 1.5"/>',
+  goldbar: '<path d="M3.5 19 6 12.5h12l2.5 6.5z"/><path d="M7.5 12.5 9 8h6l1.5 4.5"/><path d="M12 3.5v2M8.5 4.5l1 1.5M15.5 4.5l-1 1.5"/>'
 };
-export const ICON_NAMES = { temple: '신전', scroll: '두루마리', crown: '왕관', sigma: '시그마', frame: '액자', chart: '그래프', book: '책', globe: '지구본', ship: '배', shield: '방패' };
+export const ICON_NAMES = { temple: '신전', scroll: '두루마리', crown: '왕관', sigma: '시그마', frame: '액자', chart: '그래프', book: '책', globe: '지구본', ship: '배', shield: '방패', beam: '철강(H빔)', factory: '공장', spool: '실타래', goldbar: '금괴' };
 export function iconSVG(name, color = '#222', cls = 'ico') {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ICONS.chart}</svg>`;
 }
@@ -285,11 +299,32 @@ export function changeTag(cur, prev) {
   return { cls: 'flat', arrow: '－', d };
 }
 
+// ---------------------------------------------------------------- 연표 뉴스 · 힌트 카드
+export const newsFor = r => TIMELINE.find(t => t.round === num(r)) || null;
+export function newsHTML(st, big = false) {
+  const n = (st?.phase === 'trading' || st?.phase === 'closed') ? newsFor(st.round) : null;
+  if (!n) return '';
+  return `<section class="news ${big ? 'big' : ''}"><div class="news-tag">ROUND ${n.round} 뉴스</div>
+    <div class="news-year">${n.year}</div><div class="news-head">${esc(n.headline)}</div></section>`;
+}
+// 지금까지 공개된 힌트 카드 (ended 면 모두)
+export const openHints = st => HINTS.filter(h => st?.phase === 'ended' || (st?.phase !== 'lobby' && num(st?.round) >= h.round));
+export const hintFor = (st, stockKey) => openHints(st).find(h => h.stock === stockKey) || null;
+export function hintsHTML(st, exs) {
+  const open = openHints(st); const nameOf = k => (exs.find(e => e.tag === k || e.id === k)?.name) || STOCKS[k] || k;
+  return `<section class="hints"><div class="hints-h">힌트 카드 <small>${open.length} / ${HINTS.length}</small></div><div class="hint-row">
+    ${HINTS.map(h => open.includes(h)
+      ? `<div class="hint open ${num(st.round) === h.round && st.phase !== 'ended' ? 'new' : ''}"><b>${esc(h.stock)}. ${esc(nameOf(h.stock))}</b><p>“${esc(h.text)}”</p></div>`
+      : `<div class="hint locked"><b>?</b><p>${h.round}라운드에 공개</p></div>`).join('')}
+  </div></section>`;
+}
+
 // ---------------------------------------------------------------- 용어 학습
 export const TERMS = [
   { t: '주식 (주)', d: '회사를 작은 조각으로 나눈 것. 1주, 2주처럼 셉니다.', ex: '매쓰증권 주식 3주 = 매쓰증권 조각 3개' },
-  { t: '거래소 (종목)', d: '이 게임에서 주식을 사고팔 수 있는 회사 5곳.', ex: '역사1, 역사2, 역사3, 매쓰증권, 갤러리마켓' },
-  { t: '주가', d: '주식 1주의 가격. 라운드가 끝날 때마다 바뀝니다.', ex: '주가 12,000원 → 1주를 사려면 12,000원' },
+  { t: '거래소 (종목)', d: '이 게임에서 주식을 사고팔 수 있는 회사 6곳.\nA~E는 역사 종목, F는 수학(로고) 종목.', ex: 'A 미국 철강·군수 … E 금, F 갤러리마켓' },
+  { t: '주가', d: '주식 1주의 가격. 모두 10,000원에서 시작하고, 다음 라운드가 시작될 때 바뀝니다.', ex: '주가 12,000원 → 1주를 사려면 12,000원' },
+  { t: '뉴스 헤드라인', d: '라운드마다 화면 위에 뜨는 그 해의 역사 사건.\n역사 종목(A~E)의 주가는 이 사건의 영향을 받아요.', ex: '1914 · 사라예보 사건, 제1차 세계 대전 발발' },
   { t: '현금', d: '지금 바로 쓸 수 있는 돈. 매수하면 줄고, 매도하면 늘어요.', ex: '현금 200,000원으로 시작' },
   { t: '매수', d: '주식을 사는 것.\n필요한 현금 = 주가 × 수량', ex: '주가 5,000원 × 4주 = 20,000원 필요' },
   { t: '매도', d: '가지고 있는 주식을 파는 것.\n받는 현금 = 주가 × 수량', ex: '주가 8,000원에 3주 매도 → 24,000원 받음' },
@@ -300,10 +335,12 @@ export const TERMS = [
   { t: '자산', d: '현금 + 모든 주식의 평가금액.\n최종 순위는 자산으로 정해요!', ex: '현금 50,000 + 평가금액 30,000 = 자산 80,000원' },
   { t: '수익 · 손실', d: '산 가격보다 비싸게 팔면 수익, 싸게 팔면 손실.\n수익률(%) = 수익 ÷ 투자한 돈 × 100', ex: '10,000원에 사서 12,000원에 팔면 수익 2,000원 (20%)' },
   { t: '상승 ▲ · 하락 ▼', d: '지난번보다 주가가 오르면 ▲, 내리면 ▼.', ex: '▲ 3,000 = 3,000원 올랐다' },
-  { t: '라운드', d: '게임 한 판의 단위. 총 10라운드.\n거래 → 마감 → 주가 발표 순서로 진행.', ex: '3라운드 거래 중' },
-  { t: '주가변동조건', d: '주가가 어떻게 바뀔지 정해 둔 비밀 문장.\n□ 한 칸 = 글자 한 개. 3·6·9라운드에 차례로 공개!', ex: '□□□□□의 주가는 …' },
+  { t: '라운드', d: '게임 한 판의 단위. 총 12라운드.\n뉴스 확인 → 거래 → 마감 → 다음 라운드 시작 때 가격 반영.', ex: '3라운드 거래 중' },
+  { t: '최종 결산', d: '12라운드가 끝난 뒤 마지막 가격 변동을 반영하고 자산 순위를 정하는 것.', ex: '최종 결산 → 1위 3조!' },
+  { t: '힌트 카드', d: '3·5·7·9라운드에 한 종목씩 공개되는 성격 힌트.\n게임이 끝날 때까지 화면에 남아요.', ex: '금 – "세상이 불안할수록 사람들이 찾는다."' },
+  { t: '주가변동조건', d: 'F 갤러리마켓의 주가가 어떻게 바뀔지 정해 둔 비밀 문장.\n□ 한 칸 = 글자 한 개. 3·6·9라운드에 차례로 공개!', ex: '□□□□□의 주가는 …' },
   { t: '피스 ◆', d: '선생님께 받는 특별 아이템.\n① 정보 구매 ② 현금 10,000원으로 교환', ex: '피스 1개 → 현금 10,000원' },
-  { t: '정보 구매', d: '피스를 내고 한 거래소의 주가변동조건을 우리 모둠만 한 단계 먼저 보기.', ex: '6라운드에 열릴 부분을 2라운드에 미리 확인' },
+  { t: '정보 구매', d: '피스를 내고 갤러리마켓의 주가변동조건을 우리 모둠만 한 단계 먼저 보기.', ex: '6라운드에 열릴 부분을 2라운드에 미리 확인' },
   { t: '기울기 (원/라운드)', d: '라운드가 1 지날 때 주가가 변하는 양.\n+면 오르고, −면 내려가요.', ex: '기울기 −1000 → 매 라운드 1,000원씩 하락' },
   { t: '주가 그래프', d: '가로축은 라운드, 세로축은 주가. 점을 이은 선으로 주가의 변화를 봅니다.', ex: '선이 오른쪽 위로 → 상승' }
 ];
@@ -356,11 +393,13 @@ export function bindStudy(root) {
 export const RULES_HTML = `
 <ol class="rules">
   <li><b>팀전</b> · 각 반은 6개 모둠(1~6조)으로 나뉘고, 모둠이 함께 현금·주식·피스를 씁니다.</li>
-  <li><b>10라운드</b> · 매 라운드 <em>거래 → 거래 마감 → 주가 발표</em> 순서로 진행합니다.</li>
-  <li><b>거래소 5곳</b> · 역사1, 역사2, 역사3, 매쓰증권, 갤러리마켓의 주식을 자유롭게 매수·매도할 수 있어요. 거래는 그 라운드의 주가로 이루어집니다.</li>
-  <li><b>주가변동조건</b> · 거래소마다 주가가 바뀌는 비밀 문장이 있어요. 처음엔 모두 □로 가려져 있고, <em>3라운드</em>에 일부, <em>6라운드</em>에 더 많이, <em>9라운드</em>에 전부 공개됩니다.</li>
-  <li><b>피스 ◆</b> · 선생님께 받은 피스로 <em>정보 구매</em>(조건을 우리 모둠만 한 단계 먼저 보기)를 하거나 <em>현금 10,000원</em>으로 바꿀 수 있어요.</li>
-  <li><b>승리</b> · 10라운드가 끝났을 때 <em>자산(현금 + 주식 평가금액)</em>이 가장 많은 모둠이 우승!</li>
+  <li><b>12라운드</b> · 라운드가 시작되면 화면 위에 <em>그 해의 연도와 뉴스 헤드라인</em>이 뜹니다. 뉴스를 보고 <em>거래 → 거래 마감</em>.</li>
+  <li><b>가격 변동</b> · 그 라운드 사건의 영향은 <em>다음 라운드가 시작될 때</em> 가격에 반영돼요. 12라운드의 변화는 <em>최종 결산</em> 때 반영됩니다.</li>
+  <li><b>종목 6개</b> · 모두 10,000원에서 시작. <em>A~E 역사 종목</em>은 역사 사건에 따라, <em>F 갤러리마켓</em>은 비밀 규칙(주가변동조건)에 따라 움직여요.</li>
+  <li><b>힌트 카드</b> · 3·5·7·9라운드에 역사 종목 하나씩 성격 힌트가 공개되고, 끝까지 화면에 남아요.</li>
+  <li><b>주가변동조건</b> · 갤러리마켓의 비밀 문장은 □로 가려져 있다가 <em>3·6·9라운드</em>에 차례로 열립니다.</li>
+  <li><b>피스 ◆</b> · 선생님께 받은 피스로 <em>정보 구매</em>(갤러리마켓 조건을 우리 모둠만 미리 보기)를 하거나 <em>현금 10,000원</em>으로 바꿀 수 있어요.</li>
+  <li><b>승리</b> · 최종 결산 뒤 <em>자산(현금 + 주식 평가금액)</em>이 가장 많은 모둠이 우승!</li>
 </ol>`;
 
 // ---------------------------------------------------------------- 화면 공통

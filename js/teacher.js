@@ -3,7 +3,8 @@ import {
   initBackend, TEAMS, teamName, PHASE, num, fmt, esc, clone, exList, validCode, priceIdx, priceAt, priceSeries,
   roundStats, teamAsset, timerHTML, timerFields, startTicker, watchServerTime, remainingMs, ranking, startPrice, nextPrice, previewPrices, initialGame, parseCondition, condLevels,
   conditionHTML, iconSVG, ICON_NAMES, titleBlock, logoSVG, chartSVG, changeTag, termsHTML, quizHTML, bindStudy,
-  RULES_HTML, toast, modal, askConfirm, keepFocus, modeBanner, DEFAULT_SETTINGS
+  RULES_HTML, toast, modal, askConfirm, keepFocus, modeBanner, DEFAULT_SETTINGS,
+  newsHTML, hintsHTML, hintFor, TIMELINE, HINTS, TOTAL_ROUNDS, STOCKS
 } from './common.js';
 
 const root = document.getElementById('root');
@@ -92,7 +93,7 @@ function open() {
 // ------------------------------------------------------------ 화면 틀
 function render() {
   if (!game) return;
-  const st = game.state || {}; const total = num(game.config?.totalRounds, 10);
+  const st = game.state || {}; const total = num(game.config?.totalRounds, TOTAL_ROUNDS);
   root.innerHTML = `
   ${modeBanner(api)}
   ${isHost() ? '' : '<div class="mode-banner warn unlock">보기 전용이에요. 교사 비밀번호를 넣으면 진행할 수 있어요. <input id="unlockPin" type="password" maxlength="12" placeholder="교사 비밀번호"> <button class="btn primary sm" data-act="unlock">확인</button></div>'}
@@ -112,7 +113,10 @@ function controls(st, total) {
   switch (st.phase) {
     case 'lobby': return b('start', '게임 시작 ▶ 1라운드 거래');
     case 'trading': return b('plus1', '+1분', 'ghost') + b('close', '거래 마감', 'warn');
-    case 'closed': return b('reopen', '거래 다시 열기', 'ghost') + b('announce', `${st.round}라운드 주가 발표`);
+    case 'closed': return b('reopen', '거래 다시 열기', 'ghost') + (st.round >= total
+      ? b('final', '최종 결산 ▶ (마지막 가격 반영)')
+      : b('advance', `${st.round + 1}라운드 시작 ▶ (가격 반영)`));
+    // 예전 방식(주가 발표 단계)으로 진행 중이던 게임용
     case 'result': return st.round >= total ? b('end', '최종 결과 발표') : b('next', `${st.round + 1}라운드 거래 시작 ▶`);
     default: return '';
   }
@@ -120,7 +124,7 @@ function controls(st, total) {
 
 // ------------------------------------------------------------ 앞 화면
 function screenView() {
-  const st = game.state || {}; const cfg = game.config; const exs = exList(cfg); const total = num(cfg.totalRounds, 10);
+  const st = game.state || {}; const cfg = game.config; const exs = exList(cfg); const total = num(cfg.totalRounds, TOTAL_ROUNDS);
   const base = (cfg.revealRounds || [3])[0]; const k = priceIdx(st);
   if (st.phase === 'lobby') {
     const mem = Object.values(game.members || {});
@@ -134,9 +138,11 @@ function screenView() {
   }
   if (st.phase === 'ended') {
     const r = ranking(game);
-    return `<section class="proj ended big">${titleBlock()}<h2>최종 결과</h2>
+    return `<section class="proj ended big">${titleBlock()}<h2>최종 결산</h2>
       <div class="podium">${r.map((x, i) => `<div class="pd ${i < 3 ? 'top' + (i + 1) : ''}"><span>${i + 1}위</span><b>${teamName(x.t)}</b><em>${fmt(x.asset)}원</em></div>`).join('')}</div>
-      <div class="final-conds">${exs.map(e => `<div class="cond small"><div class="cond-name">${esc(e.name)}</div><div class="cond-text"><span class="ct">${conditionHTML(e.condition, base, 99, 0, true)}</span></div></div>`).join('')}</div>
+      <div class="final-prices">${exs.map(e => `<div><b>${e.tag ? esc(e.tag) + '. ' : ''}${esc(e.name)}</b><span>10,000 → ${fmt(priceAt(game.prices, e.id, k))}원</span></div>`).join('')}</div>
+      ${hintsHTML(st, exs)}
+      <div class="final-conds">${exs.filter(e => e.condition).map(e => `<div class="cond small"><div class="cond-name">${esc(e.name)}</div><div class="cond-text"><span class="ct">${conditionHTML(e.condition, base, 99, 0, true)}</span></div></div>`).join('')}</div>
     </section>`;
   }
   const statsRound = st.round;
@@ -144,7 +150,7 @@ function screenView() {
     const p = priceAt(game.prices, e.id, k), pv = priceAt(game.prices, e.id, Math.max(0, k - 1)); const c = changeTag(p, pv);
     const ls = roundStats(game.teams, e.id, statsRound);
     return `<div class="pcol">
-      <div class="ex-card static"><div class="ex-icon" style="--c:${e.color}">${iconSVG(e.icon, e.color)}</div><div class="ex-name">${esc(e.name)}</div></div>
+      <div class="ex-card static"><div class="ex-icon" style="--c:${e.color}">${iconSVG(e.icon, e.color)}</div><div class="ex-name">${e.tag ? `<span class="ex-tag">${esc(e.tag)}</span>` : ''}${esc(e.name)}</div></div>
       <div class="minicard">
         <div class="mc-chart">${chartSVG(priceSeries(game.prices, e.id, k), { total })}</div>
         <div class="price-tag ${c.cls}">${k > 0 ? c.arrow : ''} ${fmt(p)}원</div>
@@ -152,14 +158,18 @@ function screenView() {
         <div class="mc-stats"><div class="mcs-row"><span>보유 총량 :</span><b>총 ${fmt(ls.totalHold)} 주</b></div>
         <div class="mcs-row two"><span>매수 <b>${fmt(ls.buy)}</b> 주</span><span>매도 <b>${fmt(ls.sell)}</b> 주</span></div></div>
       </div>
-      <div class="cond vertical"><div class="cond-text"><span class="ct">${conditionHTML(e.condition, base, st.round, 0, showAnswer)}</span></div></div>
+      <div class="cond vertical"><div class="cond-text"><span class="ct">${e.condition
+        ? conditionHTML(e.condition, base, st.round, 0, showAnswer)
+        : (hintFor(st, e.tag) ? '💡 “' + esc(hintFor(st, e.tag).text) + '”' : '<span class="cond-empty">힌트 카드 대기 중</span>')}</span></div></div>
     </div>`;
   }).join('');
   const r = ranking(game);
   return `<section class="proj">
     <div class="proj-head"><div class="proj-round">ROUND ${st.round}</div><div class="phase big ph-${st.phase}">${PHASE[st.phase]}</div>${timerHTML(st, 'big')}
       <label class="answer-toggle"><input type="checkbox" data-act="answer" ${showAnswer ? 'checked' : ''}> 조건 정답 보기 (교사 확인용)</label></div>
-    <div class="pgrid">${cols}</div>
+    ${newsHTML(st, true)}
+    ${hintsHTML(st, exs)}
+    <div class="pgrid" style="--n:${exs.length}">${cols}</div>
     <div class="panel rank-mini proj-rank"><h3>모둠별 자산</h3><div class="rk">${r.map((x, i) => `<div class="rk-i"><span>${i + 1}위</span><b>${teamName(x.t)}</b><em>${fmt(x.asset)}원</em><small>◆${fmt(x.T.pieces)}</small></div>`).join('')}</div></div>
   </section>`;
 }
@@ -187,16 +197,21 @@ function settingsView() {
   const base = (d.revealRounds || [3])[0];
   const ruleFields = (e, i) => {
     const r = e.rule || {}; const f = (key, label, step = 100) => `<label>${label}<input type="number" step="${step}" data-rule="${i}:${key}" value="${esc(r[key] ?? '')}"></label>`;
-    const prev = previewPrices(e, num(d.totalRounds, 10));
+    const prev = previewPrices(e, num(d.totalRounds, TOTAL_ROUNDS));
     return `<div class="rule-box">
       <label>주가 규칙<select data-rule="${i}:type">
-        <option value="demand" ${r.type === 'demand' ? 'selected' : ''}>거래 반응형 (매수·매도·보유량에 따라)</option>
-        <option value="linear" ${r.type === 'linear' ? 'selected' : ''}>일차함수형 (기울기)</option>
-        <option value="sequence" ${r.type === 'sequence' ? 'selected' : ''}>정해진 값 (11개 나열)</option></select></label>
-      ${r.type === 'sequence' ? `<label class="full">주가 11개 (시작, 1R후 … 10R후, 쉼표로 구분)<input data-seq="${i}" value="${esc((r.values || []).join(', '))}"></label>` : ''}
-      ${r.type === 'linear' ? `<div class="fgrid">${f('start', '시작가')}${f('slope1', '처음 기울기(원/라운드)')}${f('until', '몇 라운드까지', 1)}${f('slope2', '이후 기울기(원/라운드)')}${f('min', '최저가')}</div>` : ''}
-      ${(r.type || 'demand') === 'demand' ? `<div class="fgrid">${f('start', '시작가')}${f('base', '매 라운드 기본 변화')}${f('perBuy', '매수 1주당', 10)}${f('perSell', '매도 1주당', 10)}${f('perChange', '보유 총량 증감 1주당', 10)}${f('perTotal', '보유 총량 1주당', 10)}${f('perTeam', '보유 모둠 1팀당')}${f('min', '최저가')}</div>
-        <p class="hint">다음 주가 = 이전 주가 + 기본 변화 + (매수 1주당 × 매수량) + (매도 1주당 × 매도량) + (증감 1주당 × (매수량−매도량)) + (보유 총량 1주당 × 보유 총량) + (모둠 1팀당 × 보유 모둠 수)<br>예) 데블스플랜 방어제철: "보유 총량이 증가한 만큼 1주당 −200원" → 보유 총량 증감 1주당 = −200</p>` : ''}
+        <option value="timeline" ${r.type === 'timeline' ? 'selected' : ''}>연표 등락률 (역사 종목)</option>
+        <option value="sequence" ${r.type === 'sequence' ? 'selected' : ''}>정해진 값 (로고 종목)</option>
+        ${/* 예전 규칙 (사용 안 함)
+        <option value="demand">거래 반응형</option><option value="linear">일차함수형</option> */ ''}
+        </select></label>
+      ${r.type === 'timeline' ? `<label>연표 열<select data-rulekey="${i}">${Object.keys(STOCKS).map(key => `<option value="${key}" ${r.key === key ? 'selected' : ''}>${key} (${esc(STOCKS[key])})</option>`).join('')}</select></label>
+        <p class="hint">등락률은 js/config.js 의 TIMELINE 에서 고쳐요.</p>` : ''}
+      ${r.type === 'sequence' ? `<label class="full">주가 ${num(d.totalRounds, TOTAL_ROUNDS) + 1}개 (시작, 1R후 … ${num(d.totalRounds, TOTAL_ROUNDS)}R후, 쉼표로 구분)<input data-seq="${i}" value="${esc((r.values || []).join(', '))}"></label>` : ''}
+      ${/* ---- 예전 규칙 입력칸 (사용 안 함) ----
+      r.type === 'linear' ? 시작가 · 처음 기울기 · 몇 라운드까지 · 이후 기울기 · 최저가
+      r.type === 'demand' ? 시작가 · 기본 변화 · 매수/매도 1주당 · 보유 총량 증감 1주당 · 보유 총량 1주당 · 보유 모둠 1팀당 · 최저가
+      ------------------------------------ */ ''}
       ${prev ? `<div class="preview-line">미리 계산: ${prev.map((v, k) => `<span>${k === 0 ? '시작' : k + 'R'} <b>${fmt(v)}</b></span>`).join('')}</div>` : ''}
     </div>`;
   };
@@ -212,15 +227,19 @@ function settingsView() {
       <label>라운드 거래 시간(분)<input type="number" step="0.5" min="0.5" data-cfg="tradeMinutes" value="${num(d.tradeMinutes, 5)}"></label>
       <label class="check"><input type="checkbox" data-cfg="autoClose" ${d.autoClose !== false ? 'checked' : ''}> 시간이 끝나면 자동으로 거래 마감</label>
     </div>
+    <div class="timeline-box"><h4>연표 데이터 · 힌트 카드 <small>(수정은 js/config.js 의 TIMELINE · HINTS)</small></h4>
+      <table class="tbl"><tr><th>R</th><th>연도</th><th>헤드라인</th>${Object.keys(STOCKS).map(k2 => `<th>${k2}</th>`).join('')}<th>힌트 카드</th></tr>
+      ${TIMELINE.map(t => { const h = HINTS.find(x => x.round === t.round); return `<tr><td>${t.round}</td><td>${t.year}</td><td>${esc(t.headline)}</td>${Object.keys(STOCKS).map(k2 => { const v = num(t.change[k2]); return `<td class="${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : ''}${v}%</td>`; }).join('')}<td class="small">${h ? `${h.stock}: ${esc(h.text)}` : ''}</td></tr>`; }).join('')}
+      </table></div>
     <div class="cond-help"><b>주가변동조건 쓰는 법</b> · 그냥 쓴 글자는 <b>${base}라운드</b>에 공개, <code>[[6:글자]]</code>는 6라운드, <code>[[9:글자]]</code>는 9라운드에 공개됩니다. 공개 전에는 글자 수만큼 □로 보여요.</div>
     ${exs.map((e, i) => `
     <div class="ex-edit">
       <div class="ee-head"><div class="ex-icon" style="--c:${e.color}">${iconSVG(e.icon, e.color)}</div>
-        <label>이름<input data-ex="${i}:name" value="${esc(e.name)}" maxlength="10"></label>
+        <label>이름<input data-ex="${i}:name" value="${esc(e.name)}" maxlength="14"></label>
         <label>아이콘<select data-ex="${i}:icon">${Object.entries(ICON_NAMES).map(([k, n]) => `<option value="${k}" ${e.icon === k ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
         <label>색<input type="color" data-ex="${i}:color" value="${esc(e.color)}"></label>
-        ${!e.condition?.trim() ? '<span class="warn-chip">조건 미입력</span>' : ''}</div>
-      <label class="full">주가변동조건<textarea rows="2" data-ex="${i}:condition" placeholder="예) 역사1의 주가는 [[6:보유 총량이 증가한 만큼 ]][[9:1주당 -200원]] 변한다.">${esc(e.condition || '')}</textarea></label>
+        ${e.tag ? `<span class="pill-tag">${esc(e.tag)}</span>` : ''}</div>
+      <label class="full">주가변동조건<textarea rows="2" data-ex="${i}:condition" placeholder="역사 종목은 비워 두세요 (힌트 카드로 대신해요)">${esc(e.condition || '')}</textarea></label>
       <div class="cond-preview">${[0, ...(d.revealRounds || [3, 6, 9])].map(r => `<div><span class="pv-r">${r === 0 ? '1~2R' : r + 'R~'}</span><span class="ct">${conditionHTML(e.condition, base, r)}</span></div>`).join('')}</div>
       ${ruleFields(e, i)}
     </div>`).join('')}
@@ -229,6 +248,7 @@ function settingsView() {
       <div class="row-btns"><input id="newPin" type="password" maxlength="12" placeholder="새 비밀번호 4~12자"><button class="btn primary" data-act="setpin">비밀번호 정하기 / 바꾸기</button></div></div>
     <div class="danger-zone"><h4>게임 관리</h4><div class="row-btns">
       <button class="btn warn" data-act="reset">게임 초기화 (설정 유지, 처음부터)</button>
+      <button class="btn warn" data-act="resetdefault">새 기본 규칙으로 초기화 (12라운드 · 6종목)</button>
       <button class="btn ghost" data-act="kick">접속 학생 목록 비우기</button>
       <button class="btn danger" data-act="delete">게임 삭제</button></div></div>` : ''}
   </section>`;
@@ -252,8 +272,9 @@ function studyView() {
 
 // ------------------------------------------------------------ 진행 동작
 async function setPhase(upd) { await api.update(G(), upd); }
-async function announcePrices() {
-  const st = game.state; const r = st.round; const exs = exList(game.config);
+// r라운드 사건의 가격 변동을 계산 (r+1라운드 시작 때, 또는 최종 결산 때 반영)
+async function priceUpdates(r) {
+  const exs = exList(game.config);
   const teams = await api.get(`${G()}/teams`); const prices = await api.get(`${G()}/prices`);
   const upd = {};
   for (const e of exs) {
@@ -262,8 +283,20 @@ async function announcePrices() {
     upd[`prices/${e.id}/${r}`] = nextPrice(e, r, prev, s);
     upd[`stats/${r}/${e.id}`] = s;
   }
-  upd['state/phase'] = 'result';
+  return upd;
+}
+// 다음 라운드 시작(가격 반영) 또는 최종 결산. 두 번 눌러도 한 번만 반영
+async function advance(final) {
+  const st = await api.get(`${G()}/state`);
+  if (!st || st.phase !== 'closed') return;
+  const upd = await priceUpdates(st.round);
+  if (final) upd['state/phase'] = 'ended';
+  else Object.assign(upd, { 'state/round': st.round + 1, 'state/phase': 'trading', ...timerFields(game.config) });
   await api.update(G(), upd);
+}
+// 예전 방식(주가 발표 단계)용
+async function announcePrices() {
+  const upd = await priceUpdates(game.state.round); upd['state/phase'] = 'result'; await api.update(G(), upd);
 }
 async function grantPieces(t, d) {
   const res = await api.tx(`${G()}/teams/${t}`, T => { if (!T) return T; T.pieces = Math.max(0, num(T.pieces) + d); return T; });
@@ -301,11 +334,18 @@ root.addEventListener('click', async e => {
     else if (act === 'reopen') await setPhase({ 'state/phase': 'trading', ...timerFields(game.config) });
     else if (act === 'plus1') { const r = remainingMs(st) ?? 0; await setPhase({ 'state/timerStart': api.TS(), 'state/timerMs': r + 60000 }); }
     else if (act === 'setpin') { const pin = (document.getElementById('newPin')?.value || '').trim(); if (pin.length < 4) return toast('비밀번호는 4자 이상이에요.', 'err'); await api.update(`secrets/${code}`, { pin, [`claims/${api.uid}`]: pin }); hostOK = true; toast('교사 비밀번호를 정했어요.', 'ok'); render(); }
+    else if (act === 'advance') { await advance(false); toast(`가격 반영! ${st.round + 1}라운드 시작`, 'big'); }
+    else if (act === 'final') { if (await askConfirm('12라운드 가격 변동을 반영하고 최종 결산할까요?', '최종 결산')) await advance(true); }
     else if (act === 'announce') await announcePrices();
     else if (act === 'next') await setPhase({ 'state/round': st.round + 1, 'state/phase': 'trading', ...timerFields(game.config) });
     else if (act === 'end') await setPhase({ 'state/phase': 'ended' });
     else if (act === 'save') await saveSettings();
     else if (act === 'revert') { draft = clone(game.config); draftDirty = false; render(); }
+    else if (act === 'resetdefault') {
+      if (await askConfirm('새 기본 규칙(12라운드 · 6종목 · 연표)으로 게임을 처음부터 다시 만들까요?<br>거래·주가·피스 기록과 이 게임의 설정이 지워집니다. 접속 학생은 유지돼요.', '초기화')) {
+        const g = initialGame(clone(DEFAULT_SETTINGS), game.hostUid); g.members = game.members || null; await api.set(G(), g); draft = null; draftDirty = false; toast('새 규칙으로 초기화했어요.', 'ok');
+      }
+    }
     else if (act === 'reset') {
       if (await askConfirm('게임을 처음(용어 공부 · 대기)으로 되돌릴까요?<br>모든 거래·주가·피스 기록이 지워집니다. 설정과 접속 학생은 유지돼요.', '초기화')) {
         const g = initialGame(clone(game.config), game.hostUid); g.members = game.members || null; await api.set(G(), g); toast('초기화했어요.', 'ok');
@@ -327,6 +367,7 @@ root.addEventListener('input', e => {
   else if (el.dataset.ex) { const [i, key] = el.dataset.ex.split(':'); exs[i][key] = el.value; }
   else if (el.dataset.rule) { const [i, key] = el.dataset.rule.split(':'); exs[i].rule = exs[i].rule || {}; exs[i].rule[key] = key === 'type' ? el.value : num(el.value);
     if (key === 'type') fillRuleDefaults(exs[i]); }
+  else if (el.dataset.rulekey) { exs[el.dataset.rulekey].rule.key = el.value; }
   else if (el.dataset.seq) { exs[el.dataset.seq].rule.values = el.value.split(',').map(s => num(s.trim())); }
   else return;
   draftDirty = true;
@@ -335,7 +376,9 @@ root.addEventListener('input', e => {
 });
 function fillRuleDefaults(e) {
   const r = e.rule; const s = num(r.start, 10000) || 10000;
-  if (r.type === 'sequence' && !Array.isArray(r.values)) r.values = Array(11).fill(s);
+  if (r.type === 'sequence' && !Array.isArray(r.values)) r.values = Array(TOTAL_ROUNDS + 1).fill(s);
+  if (r.type === 'timeline') Object.assign(r, { start: 10000, key: r.key || e.tag || 'A', min: r.min ?? 100 });
+  // 예전 규칙 (사용 안 함)
   if (r.type === 'linear') Object.assign(r, { start: s, slope1: r.slope1 ?? 0, until: r.until ?? 5, slope2: r.slope2 ?? 0, min: r.min ?? 100 });
   if (r.type === 'demand') Object.assign(r, { start: s, base: r.base ?? 0, perBuy: r.perBuy ?? 0, perSell: r.perSell ?? 0, perChange: r.perChange ?? 0, perTotal: r.perTotal ?? 0, perTeam: r.perTeam ?? 0, min: r.min ?? 100 });
 }
