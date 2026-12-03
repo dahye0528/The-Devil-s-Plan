@@ -7,13 +7,25 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css">
+  <!-- 파일을 고쳐 올리면 브라우저가 항상 새 파일을 받아오도록 하는 부분 -->
+  <script>
+    (function () {
+      var v = Date.now();
+      var css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'css/style.css?v=' + v;
+      document.head.appendChild(css);
+      var map = { imports: {} };
+      ['config', 'common', 'student', 'teacher'].forEach(function (n) { map.imports['./js/' + n + '.js'] = './js/' + n + '.js?v=' + v; });
+      var im = document.createElement('script'); im.type = 'importmap'; im.textContent = JSON.stringify(map);
+      document.head.appendChild(im);
+      window.__MX_V = v;
+    })();
+  </script>
 </head>
 <body class="student">
   <div class="wall"></div>
   <div id="root"><div class="loading">거래소 문을 여는 중…</div></div>
   <div id="modal" class="modal hidden"></div>
   <div id="toast" class="toast"></div>
-  <script type="module" src="js/student.js"></script>
+  <script>(function () { var s = document.createElement("script"); s.type = "module"; s.src = "./js/student.js?v=" + window.__MX_V; document.body.appendChild(s); })();</script>
 </body>
 </html>
