@@ -8,13 +8,13 @@
 //    (체험 모드: 한 컴퓨터의 같은 브라우저 안에서만 연동됩니다. 화면 미리보기·연습용)
 //
 export const FIREBASE_CONFIG = {
-  apiKey: "",
-  authDomain: "",
-  databaseURL: "",
-  projectId: "",
-  storageBucket: "",
-  messagingSenderId: "",
-  appId: ""
+  apiKey: "AIzaSyB08hV7Dh7HXhC2dTiDuFyWB2OfnQ_cvQk",
+  authDomain: "the-devil-s-plan.firebaseapp.com",
+  databaseURL: "https://the-devil-s-plan-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "the-devil-s-plan",
+  storageBucket: "the-devil-s-plan.firebasestorage.app",
+  messagingSenderId: "622367240325",
+  appId: "1:622367240325:web:d4d0819e9d0bb0b3bff9ec"
 };
 
 // 2) 미스터리 거래소 로고 모양 (= 갤러리마켓의 주가 그래프)
