@@ -168,7 +168,7 @@ function render() {
       <div class="panel pieces">
         <h3>피스 <span class="piece-count">◆ ${fmt(T.pieces)}</span></h3>
         <p>선생님께 받은 피스로 정보를 사거나 현금으로 바꿀 수 있어요. <small>(거래 시간에만)</small></p>
-        <button class="btn info" data-act="info" ${canTrade && nl ? '' : 'disabled'}>정보 구매 <small>${ex.condition ? `${esc(ex.name)} 조건 ${nl ? nl + 'R 내용까지' : '더 볼 내용 없음'} · 피스 ${num(cfg.infoCost, 1)}` : '주가변동조건이 있는 종목(갤러리마켓)을 고르면 사용할 수 있어요'}</small></button>
+        <button class="btn info" data-act="info" ${canTrade && nl ? '' : 'disabled'}>정보 구매 <small>${ex.condition ? `${esc(ex.name)} 조건 ${nl ? nl + 'R 내용까지' : '더 볼 내용 없음'} · 피스 ${num(cfg.infoCost, 1)}` : '주가변동조건이 있는 종목(매쓰증권)을 고르면 사용할 수 있어요'}</small></button>
         <button class="btn cash" data-act="cash" ${canTrade ? '' : 'disabled'}>현금 교환 <small>피스 1 → ${fmt(num(cfg.pieceCash, 10000))}원</small></button>
       </div>
       <div class="panel">

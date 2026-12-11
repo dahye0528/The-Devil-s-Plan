@@ -61,7 +61,7 @@ export const HINTS = [
   { round: 9, stock: 'D', text: '유럽 열강이 바쁠 때는 자란다. 일본의 침략은 큰 위협이다.' }
 ];
 
-// 미스터리 거래소 로고 모양 (= F 갤러리마켓의 주가 그래프)
+// 미스터리 거래소 로고 모양 (= F 매쓰증권의 주가 그래프)
 //  시작, 1R 후, 2R 후, ... 12R 후 의 주가 13개 → 가격 변동 12번에 로고의 선분이 모두 들어갑니다.
 //  (M자: 3번 오르고, 3번 내리고, 3번 오르고, 3번 내림) 로고도 이 값으로 그려집니다.
 export const LOGO_POINTS = [10000, 16000, 22000, 28000, 23000, 18000, 13000, 18000, 23000, 28000, 22000, 16000, 10000];
@@ -78,8 +78,16 @@ export const LOGO_POINTS = [10000, 16000, 22000, 28000, 23000, 18000, 13000, 180
 //   - 그냥 쓴 글자 : 3라운드 공개, [[6:글자]] : 6라운드, [[9:글자]] : 9라운드
 //   - 공개 전에는 글자 수만큼 □ 칸으로 보입니다.
 //
+// 역사 종목 비밀 문장(주가변동조건): 그냥 쓴 글자 3라운드, [[6:..]] 6라운드, [[9:..]] 9라운드 공개
+export const CONDITIONS = {
+  A: '[[6:전쟁]]이 시작되거나 길어지면 오른다. [[6:전쟁]]이 끝나면 내린다. [[9:경제]]가 좋아지면 오르고, 무너지면 크게 내린다.',
+  B: '[[6:바다]]에서 전쟁이 벌어져 배가 다니기 어려우면 내린다. 전쟁이 끝나면 오른다. 세계 [[9:무역]]이 늘면 오르고, 줄면 크게 내린다.',
+  C: '[[6:직접 싸우는]] 전쟁이 벌어지면 내린다. 전쟁에 지고 [[6:배상금]]을 떠안으면 크게 내린다. [[9:미국]] 경제를 따라 함께 움직이고, [[9:무기]]를 다시 만들기 시작하면 오른다.',
+  D: '[[6:유럽]] 열강이 전쟁으로 바쁘면 오른다. 중국 사람들이 [[6:외국 상품]]을 사지 않으면 오른다. 열강이 돌아와 경쟁하면 조금 내린다. [[9:일본]]의 침략이 시작되면 크게 내리고, 침략이 이어지는 동안에도 조금씩 내린다.',
+  E: '세상이 [[6:불안]]해지면 오른다. 전쟁이 끝나거나 [[9:경제]]가 좋아지면 내린다.',
+};
 const historyStock = (key, icon, color) => ({
-  id: key, tag: key, name: STOCKS[key], icon, color, condition: '',
+  id: key, tag: key, name: STOCKS[key], icon, color, condition: CONDITIONS[key] || '',
   rule: { type: 'timeline', key, start: 10000, min: 100 }
 });
 export const DEFAULT_SETTINGS = {
@@ -98,12 +106,13 @@ export const DEFAULT_SETTINGS = {
     historyStock('D', 'spool', '#b5523b'),
     historyStock('E', 'goldbar', '#b8901c'),
     {
-      id: 'gallery', tag: 'F', name: '갤러리마켓', icon: 'frame', color: '#d4561d',
-      condition: '갤러리마켓의 주가 변동 그래프는 [[6:미스터리 거래소의 ]][[9:로고와 일치한다.]]',
+      id: 'math', tag: 'F', name: '매쓰증권', icon: 'sigma', color: '#2f6fe2',
+      condition: '매쓰증권의 주가 변동 그래프는 [[6:미스터리 거래소의]] [[9:로고 모양]]을 따라간다.',
       rule: { type: 'sequence', values: LOGO_POINTS, min: 100 }
     }
     // 예전 기본 종목 (사용 안 함)
-    // { id: 'math', name: '매쓰증권', icon: 'sigma', color: '#2f6fe2',
+    // { id: 'gallery', name: '갤러리마켓', icon: 'frame', ... rule: { type: 'sequence', values: LOGO_POINTS } },
+    // { id: 'math-old', name: '매쓰증권(일차함수 버전)', icon: 'sigma', color: '#2f6fe2',
     //   condition: '매쓰증권의 주가 변동 그래프는 5라운드까지는 [[6:기울기가 -1000(단위: 원/라운드)]]이고, 이후에는 [[9:기울기가 3000(단위: 원/라운드)]]이다.',
     //   rule: { type: 'linear', start: 10000, slope1: -1000, until: 5, slope2: 3000, min: 100 } },
   ]
