@@ -1,9 +1,9 @@
 // 학생(모둠) 화면
 import {
   initBackend, TEAMS, teamName, PHASE, num, fmt, esc, exList, priceIdx, priceAt, priceSeries,
-  roundStats, teamAsset, timerHTML, startTicker, watchServerTime, remainingMs, ranking, conditionHTML, nextLevel, iconSVG, titleBlock, logoSVG, chartSVG,
+  roundStats, teamAsset, timerHTML, startTicker, watchServerTime, remainingMs, ranking, pubCondHTML, pubNextLevel, iconSVG, titleBlock, logoSVG, chartSVG,
   changeTag, termsHTML, quizHTML, bindStudy, RULES_HTML, toast, modal, askConfirm, keepFocus, modeBanner,
-  newsHTML, hintsHTML, hintFor, newsFor, TOTAL_ROUNDS
+  newsHTML, hintsHTML, hintFor, TOTAL_ROUNDS
 } from './common.js';
 
 const root = document.getElementById('root');
@@ -19,6 +19,8 @@ let sel = null;         // 선택한 거래소 id
 let qty = 1;
 let busy = false;
 let studyOpen = true;
+let mySecret = {};     // 정보 구매로 우리 모둠만 받은 조건 글자 { 종목: { 조각번호: 글자 } }
+let unsubSecret = null;
 
 // ------------------------------------------------------------ 로그인
 function loginView(msg = '') {
@@ -61,6 +63,13 @@ function loginView(msg = '') {
 function enter() {
   if (unsub) unsub();
   root.innerHTML = '<div class="loading">거래소 입장 중…</div>';
+  if (unsubSecret) unsubSecret();
+  unsubSecret = null; mySecret = {};
+  const watchSecret = () => {
+    if (unsubSecret) unsubSecret();
+    unsubSecret = api.on(`teamSecrets/${me.code}/${me.team}`, v => { mySecret = v || {}; keepFocus(render); });
+  };
+  watchSecret();
   unsub = api.on(`games/${me.code}`, v => {
     if (!v) { me = null; loginView('게임이 종료되었거나 삭제되었어요.'); return; }
     const prevPhase = game?.state?.phase, prevRound = game?.state?.round;
@@ -68,14 +77,14 @@ function enter() {
     // 다른 모둠으로 바뀌었는지 확인 (같은 기기에서 다시 로그인한 경우 대비)
     const mem = game.members?.[api.uid];
     if (!mem) { if (unsub) unsub(); unsub = null; game = null; me = null; loginView('선생님이 명단에서 정리했어요. 다시 입장해 주세요.'); return; }
-    if (mem.team !== me.team) { me.team = mem.team; try { localStorage.setItem(LS, JSON.stringify(me)); } catch (e) {} toast(`${teamName(me.team)}로 옮겨졌어요.`, 'big'); }
+    if (mem.team !== me.team) { me.team = mem.team; watchSecret(); try { localStorage.setItem(LS, JSON.stringify(me)); } catch (e) {} toast(`${teamName(me.team)}로 옮겨졌어요.`, 'big'); }
     if (prevPhase && (prevPhase !== game.state?.phase || prevRound !== game.state?.round)) announce();
     keepFocus(render);
   });
 }
 function announce() {
   const st = game.state || {};
-  const n = newsFor(st.round);
+  const n = game.pub?.news && game.pub.news.round === st.round ? game.pub.news : null;
   const msg = { trading: `ROUND ${st.round}${n ? ` · ${n.year}년` : ''} 뉴스 도착! 거래 시작`, closed: '거래 마감! 다음 라운드 시작 때 가격이 바뀌어요', ended: '최종 결산! 순위를 확인하세요' }[st.phase];
   if (msg) toast(msg, 'big');
 }
@@ -102,7 +111,7 @@ function render() {
       <div class="ex-name">${e.tag ? `<span class="ex-tag">${esc(e.tag)}</span>` : ''}${esc(e.name)}</div>
       <div class="ex-price">${fmt(p)}<small>원</small></div>
       <div class="ex-chg ${c.cls}">${k > 0 ? `${c.arrow} ${c.cls === 'up' ? '상승' : c.cls === 'down' ? '하락' : '변동 없음'}` : '시작가'}</div>
-      ${e.condition ? '' : (hintFor(st, e.tag) ? '<div class="ex-hint">💡 힌트</div>' : '')}
+      ${hintFor(game.pub, e.tag) ? '<div class="ex-hint">💡 힌트</div>' : ''}
       ${h ? `<div class="ex-own">보유 ${fmt(h)}주</div>` : ''}
     </button>`;
   }).join('');
@@ -113,15 +122,16 @@ function render() {
     const c = changeTag(price, prev); const ls = roundStats(game.teams, ex.id, statsRound);
     const hold = num(T.hold?.[ex.id]); const bought = num(T.reveals?.[ex.id]);
     const roundForReveal = st.phase === 'lobby' ? 0 : st.round;
-    const nl = nextLevel(ex.condition, base, roundForReveal, bought);
+    const segs = game.pub?.cond?.[ex.id] || null;
+    const nl = segs ? pubNextLevel(segs, roundForReveal, bought) : null;
     const levels = cfg.revealRounds || [3, 6, 9];
     const maxBuy = price > 0 ? Math.floor(num(T.cash) / price) : 0;
     detail = `
     <section class="detail">
-      ${ex.condition ? `
+      ${segs ? `
       <div class="cond">
         <div class="cond-name">${ex.tag ? esc(ex.tag) + '. ' : ''}${esc(ex.name)}</div>
-        <div class="cond-text"><span class="dia">✦</span><span class="ct">${conditionHTML(ex.condition, base, roundForReveal, bought, st.phase === 'ended')}</span><span class="dia">✦</span></div>
+        <div class="cond-text"><span class="dia">✦</span><span class="ct">${pubCondHTML(segs, mySecret?.[ex.id])}</span><span class="dia">✦</span></div>
       </div>
       <div class="stage-row">
         <span>조건 공개</span>${levels.map(l => `<span class="stg ${roundForReveal >= l ? 'open' : (bought >= l ? 'mine' : '')}">${l}R</span>`).join('')}
@@ -129,7 +139,7 @@ function render() {
       </div>` : `
       <div class="cond">
         <div class="cond-name">${ex.tag ? esc(ex.tag) + '. ' : ''}${esc(ex.name)}</div>
-        <div class="cond-text"><span class="dia">💡</span><span class="ct">${hintFor(st, ex.tag) ? '“' + esc(hintFor(st, ex.tag).text) + '”' : '<span class="cond-empty">역사 종목 · 뉴스 헤드라인의 사건에 따라 움직여요. (힌트 카드는 3·5·7·9라운드에 공개)</span>'}</span></div>
+        <div class="cond-text"><span class="dia">💡</span><span class="ct">${hintFor(game.pub, ex.tag) ? '“' + esc(hintFor(game.pub, ex.tag).text) + '”' : '<span class="cond-empty">역사 종목 · 뉴스 헤드라인의 사건에 따라 움직여요. (힌트 카드는 3·5·7·9라운드에 공개)</span>'}</span></div>
       </div>
       <div class="stage-row"><span>역사 종목은 라운드 사건의 영향이 <b>다음 라운드 시작 때</b> 가격에 반영돼요.</span></div>`}
       <div class="detail-grid">
@@ -168,7 +178,7 @@ function render() {
       <div class="panel pieces">
         <h3>피스 <span class="piece-count">◆ ${fmt(T.pieces)}</span></h3>
         <p>선생님께 받은 피스로 정보를 사거나 현금으로 바꿀 수 있어요. <small>(거래 시간에만)</small></p>
-        <button class="btn info" data-act="info" ${canTrade && nl ? '' : 'disabled'}>정보 구매 <small>${ex.condition ? `${esc(ex.name)} 조건 ${nl ? nl + 'R 내용까지' : '더 볼 내용 없음'} · 피스 ${num(cfg.infoCost, 1)}` : '주가변동조건이 있는 종목(매쓰증권)을 고르면 사용할 수 있어요'}</small></button>
+        <button class="btn info" data-act="info" ${canTrade && nl ? '' : 'disabled'}>정보 구매 <small>${segs ? `${esc(ex.name)} 조건 ${nl ? nl + 'R 내용까지' : '더 볼 내용 없음'} · 피스 ${num(cfg.infoCost, 1)}` : '주가변동조건이 있는 종목(매쓰증권)을 고르면 사용할 수 있어요'}</small></button>
         <button class="btn cash" data-act="cash" ${canTrade ? '' : 'disabled'}>현금 교환 <small>피스 1 → ${fmt(num(cfg.pieceCash, 10000))}원</small></button>
       </div>
       <div class="panel">
@@ -198,8 +208,8 @@ function render() {
       <button class="btn ghost sm" data-act="out">나가기</button>
     </div>
   </header>
-  ${newsHTML(st)}
-  ${st.phase === 'lobby' ? lobbyHTML() : hintsHTML(st, exs)}
+  ${newsHTML(game.pub, st)}
+  ${st.phase === 'lobby' ? lobbyHTML() : hintsHTML(game.pub, st, exs)}
   ${st.phase === 'result' ? resultHTML(exs, k) : ''}
   ${st.phase === 'ended' ? endedHTML() : ''}
   <section class="cards" style="--n:${exs.length}">${cards}</section>
@@ -280,7 +290,8 @@ async function buyInfo() {
   const cfg = game.config; const st = game.state; const base = (cfg.revealRounds || [3])[0];
   const ex = exList(cfg).find(e => e.id === sel); const cost = num(cfg.infoCost, 1);
   const T = game.teams?.[me.team] || {};
-  const lvl = nextLevel(ex.condition, base, st.round, num(T.reveals?.[ex.id]));
+  const segs = game.pub?.cond?.[ex.id] || null;
+  const lvl = segs ? pubNextLevel(segs, st.round, num(T.reveals?.[ex.id])) : null;
   if (!lvl) return toast('더 볼 수 있는 내용이 없어요.', 'err');
   if (num(T.pieces) < cost) return toast('피스가 부족해요.', 'err');
   if (!(await askConfirm(`피스 ${cost}개로 <b>${esc(ex.name)}</b>의 주가변동조건을<br><b>${lvl}라운드 공개 내용까지</b> 우리 모둠만 미리 볼까요?`, '정보 구매'))) return;
@@ -288,14 +299,14 @@ async function buyInfo() {
   try {
     const res = await api.tx(`games/${me.code}/teams/${me.team}`, t => {
       err = ''; if (!t) return t;
-      const l = nextLevel(ex.condition, base, st.round, num(t.reveals?.[ex.id]));
+      const l = pubNextLevel(segs, st.round, num(t.reveals?.[ex.id]));
       if (!l) { err = '더 볼 수 있는 내용이 없어요.'; return; }
       if (num(t.pieces) < cost) { err = '피스가 부족해요.'; return; }
       t.pieces = num(t.pieces) - cost; t.reveals = t.reveals || {}; t.reveals[ex.id] = l; return t;
     });
     if (!res.committed || !res.value) return toast(err || '구매하지 못했어요.', 'err');
     await api.push(`games/${me.code}/log`, { team: me.team, nick: me.nick, type: 'info', ex: ex.id, level: lvl, round: st.round, at: Date.now() });
-    toast('정보를 구매했어요! 조건 문장을 확인하세요.', 'ok');
+    toast('정보를 구매했어요! 잠시 뒤 조건 문장이 열려요.', 'ok');
   } catch (e) { toast('구매 실패: 거래 시간에만 할 수 있어요.', 'err'); }
 }
 async function pieceToCash() {

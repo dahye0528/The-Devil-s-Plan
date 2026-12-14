@@ -1,6 +1,6 @@
 // 공통 기능: 저장소 연결(Firebase/체험 모드), 주가 계산, 조건 가리기, 그림(로고·아이콘·그래프), 용어
-import { FIREBASE_CONFIG, DEFAULT_SETTINGS, LOGO_POINTS, TIMELINE, HINTS, TOTAL_ROUNDS, STOCKS } from './config.js';
-export { DEFAULT_SETTINGS, LOGO_POINTS, TIMELINE, HINTS, TOTAL_ROUNDS, STOCKS };
+import { FIREBASE_CONFIG, DEFAULT_SETTINGS, LOGO_POINTS, TOTAL_ROUNDS, STOCKS } from './config.js';
+export { DEFAULT_SETTINGS, LOGO_POINTS, TOTAL_ROUNDS, STOCKS };
 
 export const TEAMS = ['t1', 't2', 't3', 't4', 't5', 't6'];
 export const teamName = t => `${String(t).replace('t', '')}조`;
@@ -69,18 +69,22 @@ function createLocalBackend() {
   const external = () => { tree = load(); notify(); };
   window.addEventListener('storage', e => { if (e.key === KEY) external(); });
   if (ch) ch.onmessage = external;
+  // 탭끼리 신호가 늦게 올 때를 대비해 1초마다 바뀐 게 있는지 확인
+  let lastRaw = null;
+  setInterval(() => { let raw = null; try { raw = localStorage.getItem(KEY); } catch (e) {} if (raw !== lastRaw) { lastRaw = raw; external(); } }, 1000);
   return {
     mode: 'local', uid,
-    get: async p => getAt(p),
+    get: async p => { tree = load(); return getAt(p); },
     on: (p, cb) => {
       let last;
       const l = { fire() { const v = getAt(p); const s = JSON.stringify(v); if (s !== last) { last = s; cb(v); } } };
       listeners.add(l); setTimeout(() => l.fire()); return () => listeners.delete(l);
     },
-    set: async (p, v) => { setAt(p, v); save(); },
-    update: async (p, obj) => { for (const [k, v] of Object.entries(obj)) setAt(p + '/' + k, v); save(); },
-    push: async (p, v) => { const k = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); setAt(p + '/' + k, v); save(); return { key: k }; },
-    remove: async p => { setAt(p, null); save(); },
+    // 체험 모드: 다른 탭이 방금 쓴 내용을 덮어쓰지 않도록 쓰기 직전에 다시 읽음
+    set: async (p, v) => { tree = load(); setAt(p, v); save(); },
+    update: async (p, obj) => { tree = load(); for (const [k, v] of Object.entries(obj)) setAt(p + '/' + k, v); save(); },
+    push: async (p, v) => { tree = load(); const k = Date.now().toString(36) + Math.random().toString(36).slice(2, 6); setAt(p + '/' + k, v); save(); return { key: k }; },
+    remove: async p => { tree = load(); setAt(p, null); save(); },
     TS: () => Date.now(),
     tx: async (p, fn) => {
       tree = load();
@@ -153,12 +157,12 @@ export function startPrice(ex) {
   return num(r.start, 10000);
 }
 // k번째 가격 변동 (k라운드의 사건이 k+1라운드 시작 때 반영, 12라운드는 최종 결산 때)
-export function nextPrice(ex, k, prev, st) {
+export function nextPrice(ex, k, prev, st, timeline = []) {
   const r = ex.rule || {};
   let p = prev;
   if (r.type === 'timeline') {
     // 역사 종목: 연표의 등락률로 움직임. 새 가격 = 이전 가격 × (1 + 등락률/100), 100원 단위 반올림
-    const pct = num(TIMELINE.find(t => t.round === k)?.change?.[r.key], 0);
+    const pct = num((timeline || []).find(t => num(t.round) === k)?.change?.[r.key], 0);
     p = Math.round(prev * (1 + pct / 100) / 100) * 100;
   } else if (r.type === 'sequence') {
     // 로고 종목(F): 로고 선분 기울기대로 정해진 값을 차례로
@@ -176,10 +180,10 @@ export function nextPrice(ex, k, prev, st) {
   return Math.max(num(r.min, 100), Math.round(p));
 }
 // 규칙만으로 미리 계산 가능한 주가 (거래와 무관한 규칙일 때)
-export function previewPrices(ex, total = TOTAL_ROUNDS) {
+export function previewPrices(ex, total = TOTAL_ROUNDS, timeline = []) {
   if ((ex.rule || {}).type === 'demand') return null;
   const out = [startPrice(ex)];
-  for (let k = 1; k <= total; k++) out.push(nextPrice(ex, k, out[k - 1], { buy: 0, sell: 0, totalHold: 0, holdTeams: 0 }));
+  for (let k = 1; k <= total; k++) out.push(nextPrice(ex, k, out[k - 1], { buy: 0, sell: 0, totalHold: 0, holdTeams: 0 }, timeline));
   return out;
 }
 
@@ -299,24 +303,63 @@ export function changeTag(cur, prev) {
   return { cls: 'flat', arrow: '－', d };
 }
 
-// ---------------------------------------------------------------- 연표 뉴스 · 힌트 카드
-export const newsFor = r => TIMELINE.find(t => t.round === num(r)) || null;
-export function newsHTML(st, big = false) {
-  const n = (st?.phase === 'trading' || st?.phase === 'closed') ? newsFor(st.round) : null;
-  if (!n) return '';
-  return `<section class="news ${big ? 'big' : ''}"><div class="news-tag">ROUND ${n.round} 뉴스</div>
-    <div class="news-year">${n.year}</div><div class="news-head">${esc(n.headline)}</div></section>`;
+// ---------------------------------------------------------------- 비밀 데이터 → 공개분 (교사 화면이 만들어 올림)
+// 비밀 데이터(priv) = { timeline:[{round,year,headline,change}], hints:[{round,stock,text}], conditions:{A..F} }
+// 학생에게는 games/<코드>/pub 에 '지금 공개해도 되는 것'만 올라갑니다.
+const maskText = t => [...t].map(c => (/\s/.test(c) ? ' ' : '□')).join('');
+export const isOpen = (st, r) => st?.phase === 'ended' || (st?.phase !== 'lobby' && num(st?.round) >= r);
+export function buildPub(st, exs, priv, base = 3) {
+  const p = priv || {}; const round = num(st?.round);
+  const n = (st?.phase === 'trading' || st?.phase === 'closed') ? (p.timeline || []).find(t => num(t.round) === round) : null;
+  const cond = {};
+  for (const e of exs) {
+    const text = (p.conditions || {})[e.tag || e.id];
+    if (!text || !String(text).trim()) continue;
+    cond[e.id] = parseCondition(text, base).map(sg => isOpen(st, sg.r) ? { r: sg.r, t: sg.t } : { r: sg.r, m: maskText(sg.t) });
+  }
+  return {
+    news: n ? { round: num(n.round), year: n.year, headline: n.headline } : null,
+    hints: (p.hints || []).map(h => isOpen(st, num(h.round)) ? { round: num(h.round), stock: h.stock, text: h.text } : { round: num(h.round) }),
+    cond
+  };
 }
-// 지금까지 공개된 힌트 카드 (ended 면 모두)
-export const openHints = st => HINTS.filter(h => st?.phase === 'ended' || (st?.phase !== 'lobby' && num(st?.round) >= h.round));
-export const hintFor = (st, stockKey) => openHints(st).find(h => h.stock === stockKey) || null;
-export function hintsHTML(st, exs) {
-  const open = openHints(st); const nameOf = k => (exs.find(e => e.tag === k || e.id === k)?.name) || STOCKS[k] || k;
-  return `<section class="hints"><div class="hints-h">힌트 카드 <small>${open.length} / ${HINTS.length}</small></div><div class="hint-row">
-    ${HINTS.map(h => open.includes(h)
-      ? `<div class="hint open ${num(st.round) === h.round && st.phase !== 'ended' ? 'new' : ''}"><b>${esc(h.stock)}. ${esc(nameOf(h.stock))}</b><p>“${esc(h.text)}”</p></div>`
-      : `<div class="hint locked"><b>?</b><p>${h.round}라운드에 공개</p></div>`).join('')}
+// 정보 구매한 모둠에게만: level 라운드까지 열리는 조각의 글자 { 조각번호: 글자 }
+export function boughtSegs(text, base, level) {
+  const out = {}; if (!text) return out;
+  parseCondition(text, base).forEach((sg, i) => { if (sg.r <= level) out[i] = sg.t; });
+  return out;
+}
+export function pubCondHTML(segs, mine = null) {
+  if (!segs || !segs.length) return '<span class="cond-empty">주가변동조건 준비 중</span>';
+  return segs.map((sg, i) => {
+    if (sg.t != null) return esc(sg.t);
+    if (mine && mine[i] != null) return `<span class="bought">${esc(mine[i])}</span>`;
+    return [...(sg.m || '')].map(c => (c === ' ' ? '<span class="gap"></span>' : '<i class="bx"></i>')).join('');
+  }).join('');
+}
+export function pubNextLevel(segs, round, bought) {
+  const lv = Math.max(num(round), num(bought));
+  return [...new Set((segs || []).map(s => num(s.r)))].sort((a, b) => a - b).find(x => x > lv) ?? null;
+}
+export function newsHTML(pub, st, big = false) {
+  const n = pub?.news;
+  if (!n || !(st?.phase === 'trading' || st?.phase === 'closed') || num(n.round) !== num(st.round)) return '';
+  return `<section class="news ${big ? 'big' : ''}"><div class="news-tag">ROUND ${n.round} 뉴스</div>
+    <div class="news-year">${esc(n.year)}</div><div class="news-head">${esc(n.headline)}</div></section>`;
+}
+const pubHints = pub => (Array.isArray(pub?.hints) ? pub.hints : Object.values(pub?.hints || {})).filter(Boolean);
+export const hintFor = (pub, stockKey) => pubHints(pub).find(h => h.text && h.stock === stockKey) || null;
+export function hintsHTML(pub, st, exs) {
+  const hs = pubHints(pub); if (!hs.length) return '';
+  const open = hs.filter(h => h.text); const nameOf = k => (exs.find(e => e.tag === k || e.id === k)?.name) || STOCKS[k] || k;
+  return `<section class="hints"><div class="hints-h">힌트 카드 <small>${open.length} / ${hs.length}</small></div><div class="hint-row">
+    ${hs.map(h => h.text
+      ? `<div class="hint open ${num(st?.round) === num(h.round) && st?.phase !== 'ended' ? 'new' : ''}"><b>${esc(h.stock)}. ${esc(nameOf(h.stock))}</b><p>“${esc(h.text)}”</p></div>`
+      : `<div class="hint locked"><b>?</b><p>${num(h.round)}라운드에 공개</p></div>`).join('')}
   </div></section>`;
+}
+export function isValidSecret(d) {
+  return d && Array.isArray(d.timeline) && d.timeline.length && Array.isArray(d.hints) && d.conditions && typeof d.conditions === 'object';
 }
 
 // ---------------------------------------------------------------- 용어 학습
@@ -324,7 +367,7 @@ export const TERMS = [
   { t: '주식 (주)', d: '회사를 작은 조각으로 나눈 것. 1주, 2주처럼 셉니다.', ex: '매쓰증권 주식 3주 = 매쓰증권 조각 3개' },
   { t: '거래소 (종목)', d: '이 게임에서 주식을 사고팔 수 있는 회사 6곳.\nA~E는 역사 종목, F는 수학(로고) 종목.', ex: 'A 미국 철강·군수 … E 금, F 매쓰증권' },
   { t: '주가', d: '주식 1주의 가격. 모두 10,000원에서 시작하고, 다음 라운드가 시작될 때 바뀝니다.', ex: '주가 12,000원 → 1주를 사려면 12,000원' },
-  { t: '뉴스 헤드라인', d: '라운드마다 화면 위에 뜨는 그 해의 역사 사건.\n역사 종목(A~E)의 주가는 이 사건의 영향을 받아요.', ex: '1914 · 사라예보 사건, 제1차 세계 대전 발발' },
+  { t: '뉴스 헤드라인', d: '라운드마다 화면 위에 뜨는 그 해의 역사 사건.\n역사 종목(A~E)의 주가는 이 사건의 영향을 받아요.', ex: '1913 · 유럽, 평화 속 경제 성장 (1라운드 뉴스)' },
   { t: '현금', d: '지금 바로 쓸 수 있는 돈. 매수하면 줄고, 매도하면 늘어요.', ex: '현금 200,000원으로 시작' },
   { t: '매수', d: '주식을 사는 것.\n필요한 현금 = 주가 × 수량', ex: '주가 5,000원 × 4주 = 20,000원 필요' },
   { t: '매도', d: '가지고 있는 주식을 파는 것.\n받는 현금 = 주가 × 수량', ex: '주가 8,000원에 3주 매도 → 24,000원 받음' },
@@ -337,7 +380,7 @@ export const TERMS = [
   { t: '상승 ▲ · 하락 ▼', d: '지난번보다 주가가 오르면 ▲, 내리면 ▼.', ex: '▲ 3,000 = 3,000원 올랐다' },
   { t: '라운드', d: '게임 한 판의 단위. 총 12라운드.\n뉴스 확인 → 거래 → 마감 → 다음 라운드 시작 때 가격 반영.', ex: '3라운드 거래 중' },
   { t: '최종 결산', d: '12라운드가 끝난 뒤 마지막 가격 변동을 반영하고 자산 순위를 정하는 것.', ex: '최종 결산 → 1위 3조!' },
-  { t: '힌트 카드', d: '3·5·7·9라운드에 한 종목씩 공개되는 성격 힌트.\n게임이 끝날 때까지 화면에 남아요.', ex: '금 – "세상이 불안할수록 사람들이 찾는다."' },
+  { t: '힌트 카드', d: '3·5·7·9라운드에 한 종목씩 공개되는 성격 힌트.\n게임이 끝날 때까지 화면에 남아요.', ex: '○ – “○○할 때 사람들이 찾는다.” 같은 문장' },
   { t: '주가변동조건', d: 'F 매쓰증권의 주가가 어떻게 바뀔지 정해 둔 비밀 문장.\n□ 한 칸 = 글자 한 개. 3·6·9라운드에 차례로 공개!', ex: '□□□□□의 주가는 …' },
   { t: '피스 ◆', d: '선생님께 받는 특별 아이템.\n① 정보 구매 ② 현금 10,000원으로 교환', ex: '피스 1개 → 현금 10,000원' },
   { t: '정보 구매', d: '피스를 내고 매쓰증권의 주가변동조건을 우리 모둠만 한 단계 먼저 보기.', ex: '6라운드에 열릴 부분을 2라운드에 미리 확인' },
