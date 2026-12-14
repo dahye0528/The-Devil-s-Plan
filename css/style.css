@@ -399,3 +399,8 @@ button.ex-card:hover { transform: translateY(-3px); }
 .pill-tag { background: var(--gold); color: #1a1a1a; font-weight: 900; padding: 4px 12px; border-radius: 99px; align-self: center; }
 @media (max-width: 1100px) { .cards { grid-template-columns: repeat(3, 1fr); } .hint-row { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 720px) { .news { grid-template-columns: auto 1fr; } .news-tag { grid-column: 1 / -1; justify-self: start; } .news-year { font-size: 32px; } .news-head { font-size: 20px; } .final-prices { grid-template-columns: 1fr; } }
+
+/* ---------- 비밀 데이터 ---------- */
+.secret-box { margin: 16px 0; padding: 12px 14px; border: 1.5px dashed #f3c44f; border-radius: 8px; background: rgba(243,196,79,.08); }
+.secret-box h4 { margin: 0 0 6px; } .secret-box h4 small { color: #aaa; font-weight: 500; }
+.filebtn { cursor: pointer; display: inline-block; }
