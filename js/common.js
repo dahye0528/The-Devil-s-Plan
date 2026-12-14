@@ -343,7 +343,7 @@ export function pubNextLevel(segs, round, bought) {
 }
 export function newsHTML(pub, st, big = false) {
   const n = pub?.news;
-  if (!n || !(st?.phase === 'trading' || st?.phase === 'closed') || num(n.round) !== num(st.round)) return '';
+  if (!n || !String(n.headline || '').trim() || !(st?.phase === 'trading' || st?.phase === 'closed') || num(n.round) !== num(st.round)) return '';   // 헤드라인이 없는 라운드는 뉴스 칸 숨김
   return `<section class="news ${big ? 'big' : ''}"><div class="news-tag">ROUND ${n.round} 뉴스</div>
     <div class="news-year">${esc(n.year)}</div><div class="news-head">${esc(n.headline)}</div></section>`;
 }

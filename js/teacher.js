@@ -394,6 +394,7 @@ async function saveSettings() {
   const d = clone(draft);
   for (const e of exList(d)) {
     if (e.rule?.type === 'sequence' && typeof e.rule.values === 'string') e.rule.values = e.rule.values.split(',').map(s => num(s.trim()));
+    if (e.rule && e.rule.type !== 'sequence') delete e.rule.values;   // 비밀 주가가 학생 기기로 가지 않게
   }
   const upd = { config: d };
   if (game.state?.phase === 'lobby') {
@@ -491,6 +492,7 @@ function fillRuleDefaults(e) {
   const r = e.rule; const s = num(r.start, 10000) || 10000;
   if (r.type === 'sequence' && !Array.isArray(r.values)) r.values = Array(TOTAL_ROUNDS + 1).fill(s);
   if (r.type === 'timeline') Object.assign(r, { start: 10000, key: r.key || e.tag || 'A', min: r.min ?? 100 });
+  if (r.type === 'timeline') delete r.values;   // 정해진 주가가 공개 설정에 남지 않게 지움
   // 예전 규칙 (사용 안 함)
   if (r.type === 'linear') Object.assign(r, { start: s, slope1: r.slope1 ?? 0, until: r.until ?? 5, slope2: r.slope2 ?? 0, min: r.min ?? 100 });
   if (r.type === 'demand') Object.assign(r, { start: s, base: r.base ?? 0, perBuy: r.perBuy ?? 0, perSell: r.perSell ?? 0, perChange: r.perChange ?? 0, perTotal: r.perTotal ?? 0, perTeam: r.perTeam ?? 0, min: r.min ?? 100 });
