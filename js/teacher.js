@@ -152,6 +152,16 @@ async function syncSecrets() {
   } catch (e) { console.warn('sync', e); }
   finally { syncing = false; if (syncAgain) setTimeout(syncSecrets, 0); }
 }
+// 같은 모둠·같은 별명으로 여러 번 들어온 기록은 화면에 한 번만 (가장 최근 기록 기준)
+function uniqMembers(members) {
+  const best = {};
+  for (const [uid, m] of Object.entries(members || {})) {
+    if (!m) continue;
+    const key = m.team + '|' + String(m.nick || '').trim();
+    if (!best[key] || num(m.at) > num(best[key].at)) best[key] = { uid, ...m };
+  }
+  return Object.values(best);
+}
 // Firebase 는 빈 값/배열을 다르게 돌려줄 수 있어 비교 전에 모양을 맞춤
 function normalizePub(p) {
   if (!p) return null;
@@ -198,7 +208,7 @@ function screenView() {
   const st = game.state || {}; const cfg = game.config; const exs = exList(cfg); const total = num(cfg.totalRounds, TOTAL_ROUNDS);
   const base = (cfg.revealRounds || [3])[0]; const k = priceIdx(st);
   if (st.phase === 'lobby') {
-    const mem = Object.values(game.members || {});
+    const mem = uniqMembers(game.members);
     return `<section class="proj lobby-proj">
       ${titleBlock('xl')}
       <div class="join-code">접속 주소에서 <b>수업코드 ${esc(code)}</b> 입력</div>
@@ -247,7 +257,7 @@ function screenView() {
 
 // ------------------------------------------------------------ 모둠·피스
 function teamsView() {
-  const cfg = game.config; const exs = exList(cfg); const k = priceIdx(game.state); const mem = Object.entries(game.members || {}).map(([uid, m]) => ({ uid, ...m }));
+  const cfg = game.config; const exs = exList(cfg); const k = priceIdx(game.state); const mem = uniqMembers(game.members);
   return `<section class="panel wide">
     <div class="panel-head"><h3>모둠 현황 · 피스 지급</h3>${isHost() ? '<div class="row-btns"><button class="btn primary sm" data-allp="1">모든 모둠 피스 +1</button></div>' : ''}</div>
     <table class="tbl big"><tr><th>모둠</th><th>접속 학생</th><th>현금</th>${exs.map(e => `<th>${esc(e.name)}</th>`).join('')}<th>자산</th><th>피스</th>${isHost() ? '<th>피스 지급</th>' : ''}</tr>

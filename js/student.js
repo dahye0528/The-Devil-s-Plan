@@ -100,7 +100,7 @@ function render() {
   const asset = teamAsset(T, exs, game.prices, k);
   const rem = remainingMs(st);
   const canTrade = st.phase === 'trading' && rem !== 0;
-  const mates = Object.values(game.members || {}).filter(m => m.team === me.team).map(m => esc(m.nick));
+  const mates = [...new Set(Object.values(game.members || {}).filter(m => m.team === me.team).map(m => m.nick))].map(esc);
   const statsRound = st.phase === 'lobby' ? 0 : st.round;
 
   const cards = exs.map(e => {
@@ -337,7 +337,7 @@ root.addEventListener('click', e => {
   else if (act === 'study') { studyOpen = !studyOpen; render(); }
   else if (act === 'terms') { const m = modal(`<h2 class="m-title">용어 사전</h2>${termsHTML()}`, { wide: true }); bindStudy(m.el); }
   else if (act === 'rules') modal(`<h2 class="m-title">게임 규칙</h2>${RULES_HTML}`, { wide: true });
-  else if (act === 'out') { askConfirm('로그인 화면으로 나갈까요?<br><small>같은 수업코드·모둠으로 다시 들어오면 이어서 할 수 있어요.</small>', '나가기').then(ok => { if (ok) { if (unsub) unsub(); unsub = null; game = null; me = null; loginView(); } }); }
+  else if (act === 'out') { askConfirm('로그인 화면으로 나갈까요?<br><small>같은 수업코드·모둠으로 다시 들어오면 이어서 할 수 있어요.</small>', '나가기').then(ok => { if (ok) { const c = me?.code; if (unsub) unsub(); unsub = null; if (unsubSecret) unsubSecret(); unsubSecret = null; game = null; me = null; if (c) api.remove(`games/${c}/members/${api.uid}`).catch(() => {}); loginView(); } }); }
 });
 root.addEventListener('input', e => {
   if (e.target.id !== 'qty') return;
